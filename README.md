@@ -19,7 +19,15 @@ and shows live captions with translation, all on your Mac.
   - 精準：先分講者，再把每位講者連續說話的那段聲音分別交給 Whisper。WhisperKit 對中文的逐字時間不可靠，
     用字詞時間對講者會錯，所以改成這樣；代價是少了跨講者的前後文，偶爾會有錯字。
 - **分講者**：FluidAudio 的離線 VBx 流程（pyannote 分段＋WeSpeaker 聲紋），跑在 Neural Engine。可自動判斷人數或指定人數。
-- **AI 潤飾**（選用）：Mac 內建 Foundation Models，修錯字、補標點、刪口頭禪。潤飾版另存，原文與時間軸不變。
+- **中文字形修正**（中文（台灣），自動）：Mac 內建辨識常把「只是」「上面」「回到」「系統」「注意」轉成「隻是」「上麵」「迴到」「係統」「註意」，「帳號」寫成「賬號」，
+  精準模式的簡轉繁也會把「了解」「干擾」轉成「瞭解」「乾擾」。Lisvo 用字庫判斷哪個寫法能和前後字組成常用的詞，換成那個；
+  組不成詞的不動（「一隻貓」「吃麵」照舊）。不用 AI，快速、精準模式與即時字幕都會做，不必開 Apple Intelligence。
+- **AI 潤飾**（選用）：潤飾版另存，原文與時間軸不變。
+  - 中文（台灣）：修同音錯字（「成機」→「成績」、「認針」→「認真」）。程式用字庫依讀音列出讀音相同或相近的整句，
+    Mac 內建模型（Foundation Models）只回答哪一句最通順，正反兩種順序各問一次；兩次都選字庫排第一的那句才改。
+    改法偏保守：只換字庫裡常用的詞，字庫沒收的行業用語與三字以下的短句不動，所以有些錯字會留著。
+    模型不改寫句子，所以不會把口語改成書面語、不會補字或刪字，也不補標點、不刪口頭禪。
+  - 其他語言：Mac 內建模型修錯字、補標點、刪口頭禪。
 - **點句播放**：點逐字稿任何一句，只播那一句的原始音檔，播到句尾自動停；那句會標底色。空白鍵暫停／繼續，播完再按會重播同一句。右鍵可拷貝該句。
 - **邊轉邊看**：辨識出來的句子即時顯示。精準模式一開始就帶講者；快速模式的講者等分講者完成後補上。
 - **即時字幕**：即時轉成字幕顯示在浮動視窗。「來源」選聽哪裡的聲音：
@@ -142,6 +150,10 @@ swift run transcriber-cli 音檔.m4a --mode accurate --lang zhTW --speakers auto
 
 # 模擬即時字幕：照真實速度一段一段送進辨識器，印出暫定與定案文字和延遲（加 --bilingual 同時跑英文辨識器）
 swift run transcriber-cli 音檔.m4a --live --speed 1
+
+# 對已轉好的逐字稿 JSON 重跑中文校正，印出改了哪些字與花費時間（不改原檔）
+swift run transcriber-cli 逐字稿.json --recheck forms      # 字形修正
+swift run transcriber-cli 逐字稿.json --recheck polish     # AI 潤飾（字庫列句、模型挑選）
 ```
 
 模型存放位置：
@@ -156,13 +168,14 @@ swift run transcriber-cli 音檔.m4a --live --speed 1
 
 ## 程式結構
 
-- `Sources/TranscriberCore`：音檔轉換、兩個辨識引擎、分講者、講者對應、潤飾、匯出、整體流程、即時字幕與即時翻譯、iPhone 收件
+- `Sources/TranscriberCore`：音檔轉換、兩個辨識引擎、分講者、講者對應、中文校正（字形修正與同音字挑選）、潤飾、匯出、整體流程、即時字幕與即時翻譯、iPhone 收件
+- `Sources/TranscriberCore/Resources/Lexicon`：中文字庫（取自知音注音輸入法，見下方「第三方元件」）
 - `Sources/TranscriberApp`：SwiftUI 介面
 - `Sources/transcriber-cli`：命令列測試工具
 
 ## 第三方元件
 
-都不放在本專案裡：套件由 Swift Package Manager 建置時下載，模型由 App 第一次使用時下載。
+除了中文字庫，都不放在本專案裡：套件由 Swift Package Manager 建置時下載，模型由 App 第一次使用時下載。
 
 | 元件 | 用途 | 授權 |
 |---|---|---|
@@ -171,6 +184,7 @@ swift run transcriber-cli 音檔.m4a --live --speed 1
 | [FluidAudio](https://github.com/FluidInference/FluidAudio) | 分講者流程 | Apache 2.0 |
 | [speaker-diarization-coreml](https://huggingface.co/FluidInference/speaker-diarization-coreml) | 分講者模型，由 [pyannote/speaker-diarization-community-1](https://huggingface.co/pyannote/speaker-diarization-community-1) 轉換 | CC BY 4.0 |
 | [swift-argument-parser](https://github.com/apple/swift-argument-parser) | WhisperKit 的相依套件 | Apache 2.0 |
+| [知音注音輸入法](https://github.com/Archcross/attune)的字庫（隨附於 `Sources/TranscriberCore/Resources/Lexicon`） | 中文字形修正與同音字挑選。詞庫衍生自[小麥注音輸入法](https://github.com/openvanilla/McBopomofo)（MIT）；部分詞頻與前後詞搭配由 [PTT 中文語料](https://github.com/zake7749/Gossiping-Chinese-Corpus)（Apache 2.0）與 [twngrams](https://huggingface.co/datasets/taiwan-corpora/twngrams)（CC0）統計，不含語料原文 | MIT |
 
 分講者方法出自 pyannote 分段（Plaquet & Bredin, 2023）、WeSpeaker 聲紋（Wang et al., 2023）與 VBx 分群（Landini et al., 2022）。
 

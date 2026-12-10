@@ -89,6 +89,31 @@ enum TextCleanup {
         text.replacingOccurrences(of: "\u{FFFD}", with: "")
     }
 
+    /// 中文（台灣）的辨識結果修正錯誤字形（「隻是」→「只是」），見 ChineseFormCorrector。
+    /// 粵語不套用：「係」「隻」在粵語是對的字，字庫也是台灣華語的。
+    static func correctingForms(_ text: String, language: TranscriptionLanguage) -> String {
+        language == .zhTW ? ChineseFormCorrector.correct(text) : text
+    }
+
+    /// 同上，連逐字時間的字一起改，JSON 裡的字和句子才對得上。
+    /// 逐字的字串接起來整段校正再按原本的字數切回去，前後字才組得成詞；字形修正不會改變字數。
+    static func correctingForms(_ segment: TranscriptSegment, language: TranscriptionLanguage) -> TranscriptSegment {
+        guard language == .zhTW else { return segment }
+        var copy = segment
+        copy.text = ChineseFormCorrector.correct(segment.text)
+        if !segment.words.isEmpty {
+            let corrected = Array(ChineseFormCorrector.correct(segment.words.map(\.text).joined()))
+            var offset = 0
+            for index in copy.words.indices {
+                let length = copy.words[index].text.count
+                guard offset + length <= corrected.count else { break }
+                copy.words[index].text = String(corrected[offset..<(offset + length)])
+                offset += length
+            }
+        }
+        return copy
+    }
+
     /// 選繁體中文時，把 Whisper 偶爾輸出的簡體字轉成繁體。只轉字形，不轉用語（「軟件」不會變「軟體」）。
     static func toTraditional(_ text: String) -> String {
         text.applyingTransform(StringTransform("Hans-Hant"), reverse: false) ?? text

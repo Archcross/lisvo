@@ -36,7 +36,9 @@ for pair in \
   "$CHECKOUTS/argmax-oss-swift/LICENSE:WhisperKit-LICENSE" \
   "$CHECKOUTS/argmax-oss-swift/NOTICES:WhisperKit-NOTICES" \
   "$CHECKOUTS/FluidAudio/LICENSE:FluidAudio-LICENSE" \
-  "$CHECKOUTS/swift-argument-parser/LICENSE.txt:swift-argument-parser-LICENSE"; do
+  "$CHECKOUTS/swift-argument-parser/LICENSE.txt:swift-argument-parser-LICENSE" \
+  "$ROOT/Sources/TranscriberCore/Resources/Lexicon/Attune-LICENSE.txt:Attune-LICENSE" \
+  "$ROOT/Sources/TranscriberCore/Resources/Lexicon/README.md:Attune-Lexicon-README.md"; do
   cp "${pair%%:*}" "$LICENSES/${pair##*:}"
 done
 # FluidAudio 內含的其他套件授權（含子資料夾），整個資料夾照原樣複製。

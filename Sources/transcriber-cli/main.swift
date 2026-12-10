@@ -7,6 +7,7 @@ import TranscriberCore
 //       [--speakers auto|N|off] [--polish] [--out 資料夾]
 //       transcriber-cli <音檔> --live [--speed 倍速] [--lang …] [--bilingual]   模擬即時字幕：照時間一段一段送進辨識器
 //       （--bilingual：同時跑英文辨識器，中英夾雜用）
+//       transcriber-cli <逐字稿.json> --recheck forms|polish|freeform   對已轉好的逐字稿重跑中文校正（見 Recheck.swift）
 
 struct Options {
     var input: URL
@@ -19,6 +20,7 @@ struct Options {
     var live = false
     var speed = 1.0
     var bilingual = false
+    var recheck: String?
 }
 
 func usage() -> Never {
@@ -62,6 +64,8 @@ func parse() -> Options {
             options.live = true
         case "--bilingual":
             options.bilingual = true
+        case "--recheck":
+            options.recheck = value()
         case "--speed":
             guard let speed = Double(value()), speed > 0 else { usage() }
             options.speed = speed
@@ -115,6 +119,16 @@ final class Atomic<Value: Sendable>: @unchecked Sendable {
     var value: Value {
         get { lock.withLock { stored } }
         set { lock.withLock { stored = newValue } }
+    }
+}
+
+if let mode = options.recheck {
+    do {
+        try await runRecheck(file: options.input, mode: mode)
+        exit(0)
+    } catch {
+        FileHandle.standardError.write(Data("失敗：\(error.localizedDescription)\n".utf8))
+        exit(1)
     }
 }
 

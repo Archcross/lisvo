@@ -6,3 +6,9 @@ Copyright 2026 ArchCross
 
 第三方套件與模型由 Swift Package Manager 或 App 執行時從原處取得，不隨本專案散布；
 來源與授權見 README.md「第三方元件」。
+
+本專案隨附中文字庫資料（Sources/TranscriberCore/Resources/Lexicon），取自知音注音輸入法
+（ArchCross Attune，MIT License），其詞庫衍生自小麥注音輸入法（McBopomofo，MIT License，
+Copyright (c) 2011-2026 Mengjuei Hsieh et al.）；部分詞頻與前後詞搭配資料由 PTT 中文語料
+（Kai-Chou Yang，Apache License 2.0）與 twngrams（CC0 1.0）統計而得，只收錄詞與統計數字，不含語料原文。
+授權全文與來源說明見該資料夾的 Attune-LICENSE.txt 與 README.md。

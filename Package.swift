@@ -14,7 +14,9 @@ let package = Package(
             dependencies: [
                 .product(name: "WhisperKit", package: "argmax-oss-swift"),
                 .product(name: "FluidAudio", package: "FluidAudio"),
-            ]
+            ],
+            // 中文校正用的字庫（來自知音注音輸入法），見 Resources/Lexicon/README.md。
+            resources: [.copy("Resources/Lexicon")]
         ),
         .executableTarget(name: "TranscriberApp", dependencies: ["TranscriberCore"]),
         .executableTarget(name: "transcriber-cli", dependencies: ["TranscriberCore"]),

@@ -78,12 +78,16 @@ public final class LiveTranscriber: @unchecked Sendable {
         }
 
         let chinese = language.wantsTraditionalChinese
+        if language == .zhTW {
+            // 字形修正要用字庫，先在背景載入，第一句字幕出來時就不用等。
+            Task.detached(priority: .utility) { _ = ChineseLexicon.shared }
+        }
         // 結果要和分析同時讀，否則辨識會卡住。
         let collector: Task<[TranscriptSegment], Never>
         if let english {
-            collector = collectBilingual(primary: transcriber, english: english, chinese: chinese, onEvent: onEvent)
+            collector = collectBilingual(primary: transcriber, english: english, chinese: chinese, language: language, onEvent: onEvent)
         } else {
-            collector = collect(transcriber, chinese: chinese, onEvent: onEvent)
+            collector = collect(transcriber, chinese: chinese, language: language, onEvent: onEvent)
         }
 
         let (stream, continuation) = AsyncStream.makeStream(of: AnalyzerInput.self, bufferingPolicy: .unbounded)
@@ -97,6 +101,7 @@ public final class LiveTranscriber: @unchecked Sendable {
     private static func collect(
         _ transcriber: SpeechTranscriber,
         chinese: Bool,
+        language: TranscriptionLanguage,
         onEvent: @escaping @Sendable (LiveEvent) -> Void
     ) -> Task<[TranscriptSegment], Never> {
         Task {
@@ -106,13 +111,15 @@ public final class LiveTranscriber: @unchecked Sendable {
                     if result.isFinal {
                         guard var segment = AppleSpeechEngine.makeSegment(from: result) else { continue }
                         segment.text = Self.dropLeadingPunctuation(TextCleanup.tidy(segment.text, chinese: chinese))
+                        segment = TextCleanup.correctingForms(segment, language: language)
                         guard !segment.text.isEmpty else { continue }
                         segments.append(segment)
                         onEvent(.finalized(segment))
                         onEvent(.volatile(""))
                     } else {
                         let text = String(result.text.characters).trimmingCharacters(in: .whitespacesAndNewlines)
-                        onEvent(.volatile(Self.dropLeadingPunctuation(TextCleanup.tidy(text, chinese: chinese))))
+                        let tidied = Self.dropLeadingPunctuation(TextCleanup.tidy(text, chinese: chinese))
+                        onEvent(.volatile(TextCleanup.correctingForms(tidied, language: language)))
                     }
                 }
             } catch {
@@ -128,11 +135,12 @@ public final class LiveTranscriber: @unchecked Sendable {
         primary: SpeechTranscriber,
         english: SpeechTranscriber,
         chinese: Bool,
+        language: TranscriptionLanguage,
         onEvent: @escaping @Sendable (LiveEvent) -> Void
     ) -> Task<[TranscriptSegment], Never> {
         let merger = BilingualLiveMerger(
             onEvent: onEvent,
-            tidy: { Self.dropLeadingPunctuation(TextCleanup.tidy($0, chinese: chinese)) }
+            tidy: { TextCleanup.correctingForms(Self.dropLeadingPunctuation(TextCleanup.tidy($0, chinese: chinese)), language: language) }
         )
         return Task {
             await withTaskGroup(of: Void.self) { group in

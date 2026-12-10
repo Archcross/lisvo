@@ -581,3 +581,217 @@ import Testing
         #expect(await merger.finish().map(\.text) == ["好。I thinke so"])
     }
 }
+
+/// 中文校正用真正的字庫測，句子都是自己編的。
+@Suite struct ChineseFormCorrectorTests {
+    let lexicon = ChineseLexicon.shared
+
+    @Test func lexiconLoadsFromBundle() throws {
+        let lexicon = try #require(lexicon)
+        #expect(lexicon.score(of: "只是") != nil)
+        #expect(lexicon.score(of: "隻是") == nil)
+        #expect(lexicon.readings(of: "銀行") == ["ㄧㄣˊ", "ㄏㄤˊ"])
+        #expect(lexicon.words(forReading: "ㄈㄣ-ㄌㄨˋ").map(\.word).contains("分錄"))
+        #expect(lexicon.contextProbability(previous: "一", current: "一來") > 0)
+        #expect(lexicon.contextProbability(previous: "不存在的詞", current: "一來") == 0)
+    }
+
+    @Test func fixesWrongCharacterForms() {
+        #expect(ChineseFormCorrector.correct("我隻是想問一下", lexicon: lexicon) == "我只是想問一下")
+        #expect(ChineseFormCorrector.correct("資料放在上麵的表格", lexicon: lexicon) == "資料放在上面的表格")
+        #expect(ChineseFormCorrector.correct("等一下迴到這裏", lexicon: lexicon) == "等一下回到這裡")
+        #expect(ChineseFormCorrector.correct("這個係統要特別註意", lexicon: lexicon) == "這個系統要特別注意")
+        #expect(ChineseFormCorrector.correct("先把錶格填好再製定流程", lexicon: lexicon) == "先把表格填好再制定流程")
+        #expect(ChineseFormCorrector.correct("申請新的賬號要付三韆元", lexicon: lexicon) == "申請新的帳號要付三千元")
+    }
+
+    @Test func undoesIcuConversionOfTraditionalText() {
+        // ICU 簡轉繁會把本來就對的「了解」「干擾」轉成「瞭解」「乾擾」。
+        #expect(ChineseFormCorrector.correct("我想先瞭解一下", lexicon: lexicon) == "我想先了解一下")
+        #expect(ChineseFormCorrector.correct("不要乾擾他", lexicon: lexicon) == "不要干擾他")
+    }
+
+    @Test func keepsCorrectUsages() {
+        for text in ["我家養了一隻貓", "中午去吃麵", "他比以前聰明了", "這個預估不準", "大家都很明瞭", "台灣的颱風"] {
+            #expect(ChineseFormCorrector.correct(text, lexicon: lexicon) == text)
+        }
+    }
+
+    @Test func reportsChangesWithoutChangingLength() {
+        let result = ChineseFormCorrector.corrections(in: "後麵隻有一個", lexicon: lexicon)
+        #expect(result.text == "後面只有一個")
+        #expect(result.changes.map(\.offset) == [1, 2])
+        #expect(result.text.count == "後麵隻有一個".count)
+    }
+
+    @Test func correctsTimedWordsTogether() {
+        let segment = TranscriptSegment(start: 0, end: 1, text: "我隻是說", words: [
+            TimedWord(text: "我", start: 0, end: 0.2),
+            TimedWord(text: "隻是", start: 0.2, end: 0.6),
+            TimedWord(text: "說", start: 0.6, end: 1),
+        ])
+        let corrected = TextCleanup.correctingForms(segment, language: .zhTW)
+        #expect(corrected.text == "我只是說")
+        #expect(corrected.words.map(\.text) == ["我", "只是", "說"])
+    }
+
+    @Test func leavesCantoneseAndOtherLanguagesAlone() {
+        // 粵語的「係」「隻」是對的字。
+        #expect(TextCleanup.correctingForms("佢係我朋友，有隻貓", language: .yue) == "佢係我朋友，有隻貓")
+        #expect(TextCleanup.correctingForms("隻是", language: .en) == "隻是")
+    }
+}
+
+@Suite struct ChineseHomophoneTests {
+    let lexicon = ChineseLexicon.shared!
+
+    @Test func readingsFollowTheWord() {
+        // 「行」在「銀行」讀 ㄏㄤˊ，在「行動」讀 ㄒㄧㄥˊ。
+        let bank = ChineseHomophoneCandidates.readings(of: Array("去銀行"), lexicon: lexicon)
+        #expect(bank.readings[2] == "ㄏㄤˊ")
+        let action = ChineseHomophoneCandidates.readings(of: Array("採取行動"), lexicon: lexicon)
+        #expect(action.readings[2] == "ㄒㄧㄥˊ")
+        #expect(action.wordEnds == [2, 4])
+    }
+
+    @Test func similarReadingsAreListeningMistakesNotKeyboardNeighbours() {
+        let similar = Set(ChineseHomophoneCandidates.similarReadings(to: "ㄓㄨㄣˇ", lexicon: lexicon))
+        #expect(similar.contains("ㄗㄨㄣˇ"))   // 捲舌與否
+        #expect(similar.contains("ㄓㄨㄥˇ"))   // ㄣ／ㄥ
+        #expect(similar.contains("ㄓㄨㄣ"))    // 聲調
+        #expect(!similar.contains("ㄓㄨㄣˇ"))
+        #expect(!similar.contains("ㄔㄨㄣˇ"))  // 鍵盤相鄰、但聽起來不像
+        let fan = Set(ChineseHomophoneCandidates.similarReadings(to: "ㄈㄢˋ", lexicon: lexicon))
+        #expect(fan.contains("ㄏㄢˋ"))
+    }
+
+    @Test func listsSameSoundingSentencesWithOriginalIncluded() {
+        let sentences = ChineseHomophoneCandidates.selectableSentences(for: "這筆分路要先和銷", lexicon: lexicon)
+        #expect(sentences.contains("這筆分路要先和銷"))
+        #expect(sentences.contains { $0.contains("分錄") })
+        #expect(sentences.contains { $0.contains("核銷") })
+        #expect(sentences.count <= ChineseHomophoneCandidates.maximumSentences)
+        #expect(sentences.allSatisfy { $0.count == "這筆分路要先和銷".count })
+    }
+
+    @Test func applicableChangesAreSmallAndAvoidFunctionWords() {
+        #expect(ChineseHomophoneCandidates.isApplicable("這筆分錄要先核銷", original: "這筆分路要先和銷"))
+        #expect(!ChineseHomophoneCandidates.isApplicable("跑得很快", original: "跑的很快"))
+        #expect(!ChineseHomophoneCandidates.isApplicable("我在說一次", original: "我再說一次"))
+        #expect(!ChineseHomophoneCandidates.isApplicable("惡法的部分", original: "呃法的部分"))
+        #expect(!ChineseHomophoneCandidates.isApplicable("一二三四", original: "壹貳參肆"))
+        #expect(!ChineseHomophoneCandidates.isApplicable("原句", original: "原句"))
+    }
+
+    @Test func onlyChangesCharactersThatDidNotFormCommonWords() {
+        let check = { (text: String, original: String) in
+            ChineseHomophoneCandidates.formsWordsWhereOriginalDidNot(text, original: original, lexicon: lexicon)
+        }
+        // 「同整」組不成詞，「統整」是詞：像聽錯。
+        #expect(check("先統整資料", "先同整資料"))
+        // 「分路」是罕用詞，可以換成「分錄」。
+        #expect(check("這筆分錄", "這筆分路"))
+        // 「暴增」是常用詞，不換成另一個寫法。
+        #expect(!check("人數爆增", "人數暴增"))
+        // 換了也組不成詞，字庫沒有證據。
+        #expect(!check("輸在桌上", "書在桌上"))
+    }
+
+    @Test func keepsInterchangeableFormsOfTheOriginal() {
+        #expect(ChineseHomophoneCandidates.restoringOriginalForms(in: "下周開會", original: "下週開會") == "下週開會")
+    }
+
+    @Test func voteNeedsBothOrdersToAgree() {
+        let decide = { (first: String?, second: String?) in
+            ChineseHomophoneCandidates.decide(original: "原", first: first, second: second)
+        }
+        #expect(decide("乙", "乙") == "乙")
+        #expect(decide("甲", "乙") == "原")
+        #expect(decide("甲", "原") == "原")
+        #expect(decide("甲", nil) == "原")
+        #expect(decide(nil, nil) == "原")
+    }
+
+    @Test func splitsLongRunsAtWordBoundaries() {
+        let text = "好的，" + String(repeating: "我們今天討論", count: 7) + "OK"
+        let clauses = Polisher.clauses(in: Array(text), lexicon: lexicon)
+        #expect(clauses.first == 0..<2)
+        #expect(clauses.dropFirst().first?.lowerBound == 3)
+        #expect(clauses.allSatisfy { $0.count <= Polisher.maximumClauseLength })
+        #expect(clauses.last?.upperBound == text.count - 2)
+        // 切開的位置在詞的邊界，不會把「我們」「今天」「討論」切成兩半。
+        #expect(clauses.dropFirst().allSatisfy { piece in
+            ["我們", "今天", "討論"].contains { String(Array(text)[piece]).hasPrefix($0) }
+        })
+    }
+
+    @Test func parsesModelAnswer() {
+        #expect(AppleSentenceChooser.parseSelection(" 2。", count: 3) == 1)
+        #expect(AppleSentenceChooser.parseSelection("4", count: 3) == nil)
+        #expect(AppleSentenceChooser.parseSelection("第二句", count: 3) == nil)
+    }
+
+    /// 假模型：選指定的句子（選項前面會附前文，所以比對結尾）；沒有就不選。
+    struct PickContaining: SentenceChooser {
+        let target: String
+        func chooseSentence(from sentences: [String]) async throws -> Int? {
+            sentences.firstIndex { $0.hasSuffix(target) }
+        }
+    }
+
+    /// 假模型：永遠選第一個，模擬偏好固定位置的模型。
+    struct AlwaysFirst: SentenceChooser {
+        func chooseSentence(from sentences: [String]) async throws -> Int? { 0 }
+    }
+
+    struct Refuses: SentenceChooser {
+        struct Failure: Error {}
+        func chooseSentence(from sentences: [String]) async throws -> Int? { throw Failure() }
+    }
+
+    @Test func appliesWhenModelConfirmsLexiconsFirstChoice() async throws {
+        let text = "好，這次的成機不錯。"
+        let fixed = try await Polisher.correctHomophones(in: text, lexicon: lexicon, chooser: PickContaining(target: "這次的成績不錯"))
+        #expect(fixed == "好，這次的成績不錯。")
+    }
+
+    @Test func ignoresModelChoicesTheLexiconDoesNotRankFirst() async throws {
+        // 模型兩次都選「乘機」，但字庫排名第一的是「成績」：不改。
+        let text = "這次的成機不錯"
+        #expect(try await Polisher.correctHomophones(in: text, lexicon: lexicon, chooser: PickContaining(target: "這次的乘機不錯")) == text)
+    }
+
+    @Test func leavesRareWordsAloneEvenIfModelAgrees() async throws {
+        // 「核銷」「分錄」在字庫裡是罕用詞，實測罕用詞的改動常是把對的字換掉，所以不改。
+        let text = "這筆分路要先和銷"
+        #expect(try await Polisher.correctHomophones(in: text, lexicon: lexicon, chooser: PickContaining(target: "這筆分路要先核銷")) == text)
+    }
+
+    @Test func leavesShortFragmentsAlone() async throws {
+        #expect(try await Polisher.correctHomophones(in: "成機。", lexicon: lexicon, chooser: PickContaining(target: "成績")) == "成機。")
+    }
+
+    @Test func keepsOriginalWhenModelFailsOrOnlyFollowsPosition() async throws {
+        let text = "這次的成機不錯"
+        #expect(try await Polisher.correctHomophones(in: text, lexicon: lexicon, chooser: Refuses()) == text)
+        // 永遠選第一個的模型，正反兩次選到的是不同句子，不改。
+        #expect(try await Polisher.correctHomophones(in: text, lexicon: lexicon, chooser: AlwaysFirst()) == text)
+    }
+
+    @Test func selectionPolishKeepsTimelineAndMarksParagraphs() async throws {
+        let transcript = Transcript(
+            sourceFileName: "a.m4a", engine: .fast, language: .zhTW, detectedLanguage: "zh-TW",
+            audioDuration: 4, processingSeconds: 0, speakerDetection: true,
+            segments: [
+                TranscriptSegment(start: 0, end: 2, text: "他的工作態度很認針", speaker: "講者 1"),
+                TranscriptSegment(start: 2, end: 4, text: "好", speaker: "講者 2"),
+            ])
+        let paragraphs = try await Polisher.polishBySelection(
+            transcript, lexicon: lexicon, chooser: PickContaining(target: "他的工作態度很認真")) { _ in }
+        #expect(paragraphs.count == 2)
+        #expect(paragraphs[0].original == "他的工作態度很認針")
+        #expect(paragraphs[0].polished == "他的工作態度很認真")
+        #expect(paragraphs[1].polished == "好")
+        #expect(paragraphs.allSatisfy { $0.didPolish })
+    }
+}

@@ -81,6 +81,11 @@ public enum TranscriptionPipeline {
             }
             : nil
 
+        if settings.language == .zhTW {
+            // 字形修正與 AI 潤飾要用字庫，辨識期間先在背景載入。
+            Task.detached(priority: .utility) { _ = ChineseLexicon.shared }
+        }
+
         do {
             let engine: any SpeechEngine = switch settings.engine {
             case .fast: AppleSpeechEngine()
@@ -107,7 +112,7 @@ public enum TranscriptionPipeline {
                     let tidied = segments.map { segment in
                         var copy = segment
                         copy.text = TextCleanup.tidy(segment.text, chinese: settings.language.wantsTraditionalChinese)
-                        return copy
+                        return TextCleanup.correctingForms(copy, language: settings.language)
                     }
                     onEvent(.liveSegments(tidied))
                 }
@@ -126,6 +131,8 @@ public enum TranscriptionPipeline {
             segments = segments.compactMap { segment in
                 var copy = segment
                 copy.text = TextCleanup.tidy(segment.text, chinese: chinese)
+                // 字形修正不需要 Apple Intelligence，有沒有開 AI 潤飾都做。
+                copy = TextCleanup.correctingForms(copy, language: settings.language)
                 return copy.text.isEmpty ? nil : copy
             }
 

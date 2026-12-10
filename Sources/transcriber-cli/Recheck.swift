@@ -3,7 +3,7 @@ import TranscriberCore
 
 /// 對已經轉好的逐字稿 JSON 重跑中文校正，用來量改了哪些字、花多久。不改原檔，結果印在終端機。
 ///   transcriber-cli 逐字稿.json --recheck forms     第一層：字形修正
-///   transcriber-cli 逐字稿.json --recheck polish    第二層：字庫列句、模型挑選（新版 AI 潤飾）
+///   transcriber-cli 逐字稿.json --recheck polish    新版 AI 潤飾：同音字挑選、補標點、口頭禪規則
 ///   transcriber-cli 逐字稿.json --recheck freeform  舊版的自由重寫潤飾，量時間對照用
 func runRecheck(file: URL, mode: String) async throws {
     let data = try Data(contentsOf: file)
@@ -39,14 +39,32 @@ func runRecheck(file: URL, mode: String) async throws {
         let paragraphs: [PolishedParagraph]
         if mode == "polish" {
             guard let lexicon = ChineseLexicon.shared else { throw RecheckError.noLexicon }
-            paragraphs = try await Polisher.polishBySelection(transcript, lexicon: lexicon, chooser: chooser, onRecord: { record in
+            let punctuation = Atomic((asked: 0, accepted: 0))
+            paragraphs = try await Polisher.polishBySelection(
+                transcript, lexicon: lexicon, chooser: chooser, punctuator: ApplePunctuationAdder(),
+                onRecord: { record in
                 // 每句一行：原句、選項數、正序選的、反序選的、套用的（沒套用留空）。
                 // 名次：原句與套用的句子在字庫排名中的位置（0 起算）。
                 let rank = { (text: String?) in text.flatMap { record.sentences.firstIndex(of: $0) }.map(String.init) ?? "-" }
                 print(["紀錄", record.original, String(record.sentences.count), record.first ?? "無", record.second ?? "無",
                        record.applied ?? "", rank(record.original), rank(record.applied)].joined(separator: "\t"))
-            }) { _ in }
+                },
+                onPunctuation: { record in
+                    punctuation.value.asked += 1
+                    if record.accepted { punctuation.value.accepted += 1 }
+                    print(["標點", record.accepted ? "採用" : "丟掉", record.input,
+                           (record.output ?? "無").replacingOccurrences(of: "\n", with: " ")].joined(separator: "\t"))
+                },
+                onFiller: { edit in print("口頭禪\t\(edit.context)") }
+            ) { _ in }
             print("模型呼叫 \(chooser.calls.value) 次")
+            let marks = { (text: String) in text.filter { "，。？！、：；…".contains($0) }.count }
+            let letters = { (text: String) in text.filter { $0.isLetter || $0.isNumber }.count }
+            let before = paragraphs.reduce(0) { $0 + marks($1.original) }, after = paragraphs.reduce(0) { $0 + marks($1.polished) }
+            let size = max(1, paragraphs.reduce(0) { $0 + letters($1.original) })
+            print(String(format: "補標點：送模型 %d 段，採用 %d、丟掉 %d；標點每千字 %.0f → %.0f",
+                         punctuation.value.asked, punctuation.value.accepted, punctuation.value.asked - punctuation.value.accepted,
+                         Double(before) * 1000 / Double(size), Double(after) * 1000 / Double(size)))
         } else {
             paragraphs = try await Polisher.polishFreeform(transcript) { _ in }
         }

@@ -89,7 +89,8 @@ public enum Exporter {
 
     static func polishedText(_ transcript: Transcript) -> String {
         guard let polished = transcript.polished else { return "" }
-        return polished.map { paragraph in
+        // 整段只有口頭禪的段落潤飾後是空的，不印。
+        return polished.filter { !$0.polished.isEmpty }.map { paragraph in
             let time = "[\(clock(paragraph.start))]"
             if let speaker = paragraph.speaker, transcript.speakerDetection {
                 return "\(time) \(speaker)：\(paragraph.polished)"

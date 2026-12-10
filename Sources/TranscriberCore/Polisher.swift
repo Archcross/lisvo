@@ -9,8 +9,11 @@ public enum PolisherAvailability: Sendable, Equatable {
 /// AI 潤飾：用 Mac 內建的 Foundation Models（Apple Intelligence 的本機模型）修錯字。
 ///
 /// 以「同一位講者連續的一段話」為單位分批處理，結果另存，原文與時間軸不變。
-/// - 中文（台灣）：模型不改寫文字。程式用字庫依讀音列出讀音相同或相近的整句（ChineseHomophoneCandidates），
-///   模型只回答哪一句最通順，字庫排名第一的句子要模型正反兩次都選中才改。
+/// - 中文（台灣）：模型不改寫文字。依序做三件事：
+///   1. 同音字：程式用字庫依讀音列出讀音相同或相近的整句（ChineseHomophoneCandidates），
+///      模型只回答哪一句最通順，字庫排名第一的句子要模型正反兩次都選中才改。
+///   2. 補標點：標點很少的段落請模型只加標點，拿掉標點後字要和原文完全相同才採用（PunctuationRestorer）。
+///   3. 口頭禪：用規則刪單獨的「嗯」「呃」、收重複字（FillerCleanup）。
 ///   自由改寫會把口語改成書面語、補上原文沒有的字，而使用者常點逐字稿聽原句對照。
 /// - 其他語言：整段交給模型修錯字、補標點、刪贅字（polishFreeform）。小模型一次能讀的文字量有限，
 ///   太長的段落按句子切開，每批用新的對話；模型輸出長度差太多時視為改壞了，保留原文。
@@ -70,6 +73,8 @@ public enum Polisher {
         var start: Double
         var end: Double
         var text: String
+        /// 組成這一批的各句原文。
+        var parts: [String]
     }
 
     /// 同一位講者連續的句子合成一批，超過字數上限就在句子邊界切開。
@@ -80,9 +85,10 @@ public enum Polisher {
                result[last].speaker == segment.speaker,
                result[last].text.count + segment.text.count <= maxCharactersPerChunk {
                 result[last].text += separator + segment.text
+                result[last].parts.append(segment.text)
                 result[last].end = segment.end
             } else {
-                result.append(Chunk(speaker: segment.speaker, start: segment.start, end: segment.end, text: segment.text))
+                result.append(Chunk(speaker: segment.speaker, start: segment.start, end: segment.end, text: segment.text, parts: [segment.text]))
             }
         }
         return result
@@ -94,7 +100,8 @@ public enum Polisher {
     ) async throws -> [PolishedParagraph] {
         // 字庫是台灣華語。粵語的用字與讀音不同（「係」「隻」在粵語是對的），仍用自由改寫。
         if transcript.language == .zhTW, let lexicon = ChineseLexicon.shared {
-            return try await polishBySelection(transcript, lexicon: lexicon, chooser: AppleSentenceChooser(), onEvent: onEvent)
+            return try await polishBySelection(
+                transcript, lexicon: lexicon, chooser: AppleSentenceChooser(), punctuator: ApplePunctuationAdder(), onEvent: onEvent)
         }
         return try await polishFreeform(transcript, onEvent: onEvent)
     }
@@ -170,15 +177,36 @@ public enum Polisher {
         _ transcript: Transcript,
         lexicon: ChineseLexicon,
         chooser: any SentenceChooser,
+        punctuator: (any PunctuationAdder)? = nil,
         onRecord: (@Sendable (SelectionRecord) -> Void)? = nil,
+        onPunctuation: (@Sendable (PunctuationRestorer.Record) -> Void)? = nil,
+        onFiller: (@Sendable (FillerCleanup.Edit) -> Void)? = nil,
         onEvent: @escaping @Sendable (EngineEvent) -> Void
     ) async throws -> [PolishedParagraph] {
-        let pieces = chunks(from: transcript.segments, separator: Exporter.separator(for: transcript))
+        let separator = Exporter.separator(for: transcript)
+        let pieces = chunks(from: transcript.segments, separator: separator)
         onEvent(.status("AI 潤飾"))
         var paragraphs: [PolishedParagraph] = []
         for (index, chunk) in pieces.enumerated() {
             try Task.checkCancellation()
-            let polished = try await correctHomophones(in: chunk.text, lexicon: lexicon, chooser: chooser, onRecord: onRecord)
+            // 整句只有「嗯」「呃」的先拿掉（單獨成句）；句子之間沒有分隔符號，接起來後就看不出它是單獨一句。
+            var kept: [String] = []
+            for part in chunk.parts {
+                if FillerCleanup.isFillerOnly(part) {
+                    onFiller?(FillerCleanup.Edit(context: "[\(part)→]（整句）"))
+                } else {
+                    kept.append(part)
+                }
+            }
+            var polished = try await correctHomophones(
+                in: kept.joined(separator: separator), lexicon: lexicon, chooser: chooser, onRecord: onRecord)
+            if let punctuator {
+                polished = try await PunctuationRestorer.restore(
+                    in: polished, lexicon: lexicon, adder: punctuator, onRecord: onPunctuation)
+            }
+            let cleaned = FillerCleanup.clean(polished, lexicon: lexicon)
+            cleaned.edits.forEach { onFiller?($0) }
+            polished = cleaned.text
             paragraphs.append(PolishedParagraph(
                 start: chunk.start,
                 end: chunk.end,

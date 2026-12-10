@@ -575,7 +575,12 @@ import Testing
         let log = EventLog()
         let merger = BilingualLiveMerger(onEvent: log.append, tidy: { TextCleanup.tidy($0, chinese: true) })
         await merger.chineseFinal(garbled)
-        try await Task.sleep(for: BilingualLiveMerger.finalHold + .milliseconds(300))
+        // 先等過保留時間，再最多多等 3 秒：整套測試同時載入字庫時，計時器可能晚一點才觸發。
+        try await Task.sleep(for: BilingualLiveMerger.finalHold)
+        let deadline = ContinuousClock.now + .seconds(3)
+        while log.finalized.isEmpty, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
         // 等太久就照中文辨識的結果送出，不卡住字幕。
         #expect(log.finalized == ["好。I thinke so"])
         #expect(await merger.finish().map(\.text) == ["好。I thinke so"])

@@ -39,7 +39,7 @@ func runRecheck(file: URL, mode: String) async throws {
         let paragraphs: [PolishedParagraph]
         if mode == "polish" {
             guard let lexicon = ChineseLexicon.shared else { throw RecheckError.noLexicon }
-            let punctuation = Atomic((asked: 0, accepted: 0))
+            let punctuation = Atomic((asked: 0, exact: 0, rescued: 0))
             paragraphs = try await Polisher.polishBySelection(
                 transcript, lexicon: lexicon, chooser: chooser, punctuator: ApplePunctuationAdder(),
                 onRecord: { record in
@@ -51,9 +51,12 @@ func runRecheck(file: URL, mode: String) async throws {
                 },
                 onPunctuation: { record in
                     punctuation.value.asked += 1
-                    if record.accepted { punctuation.value.accepted += 1 }
-                    print(["標點", record.accepted ? "採用" : "丟掉", record.input,
-                           (record.output ?? "無").replacingOccurrences(of: "\n", with: " ")].joined(separator: "\t"))
+                    if record.outcome == .exact { punctuation.value.exact += 1 }
+                    if record.outcome == .rescued { punctuation.value.rescued += 1 }
+                    // 每段一行：結果（採用／救回／丟掉）、原文、模型輸出、實際採用的文字。
+                    let label = ["exact": "採用", "rescued": "救回", "rejected": "丟掉"][record.outcome.rawValue] ?? ""
+                    print(["標點", label, record.input, (record.output ?? "無").replacingOccurrences(of: "\n", with: " "),
+                           record.result ?? ""].joined(separator: "\t"))
                 },
                 onFiller: { edit in print("口頭禪\t\(edit.context)") }
             ) { _ in }
@@ -62,8 +65,9 @@ func runRecheck(file: URL, mode: String) async throws {
             let letters = { (text: String) in text.filter { $0.isLetter || $0.isNumber }.count }
             let before = paragraphs.reduce(0) { $0 + marks($1.original) }, after = paragraphs.reduce(0) { $0 + marks($1.polished) }
             let size = max(1, paragraphs.reduce(0) { $0 + letters($1.original) })
-            print(String(format: "補標點：送模型 %d 段，採用 %d、丟掉 %d；標點每千字 %.0f → %.0f",
-                         punctuation.value.asked, punctuation.value.accepted, punctuation.value.asked - punctuation.value.accepted,
+            let counts = punctuation.value
+            print(String(format: "補標點：送模型 %d 段，採用 %d、救回 %d、丟掉 %d；標點每千字 %.0f → %.0f",
+                         counts.asked, counts.exact, counts.rescued, counts.asked - counts.exact - counts.rescued,
                          Double(before) * 1000 / Double(size), Double(after) * 1000 / Double(size)))
         } else {
             paragraphs = try await Polisher.polishFreeform(transcript) { _ in }

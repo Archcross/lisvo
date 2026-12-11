@@ -804,7 +804,9 @@ import Testing
 @Suite struct ChinesePolishRulesTests {
     let lexicon = ChineseLexicon.shared!
 
-    func clean(_ text: String) -> String { FillerCleanup.clean(text, lexicon: lexicon).text }
+    func clean(_ text: String, afterQuestion: Bool = false) -> String {
+        FillerCleanup.clean(text, lexicon: lexicon, afterQuestion: afterQuestion).text
+    }
 
     @Test func removesIsolatedFillers() {
         #expect(clean("嗯，我們先看第一頁。") == "我們先看第一頁。")
@@ -813,6 +815,15 @@ import Testing
         #expect(clean("我說完了，嗯。") == "我說完了。")
         #expect(clean("我說完了，嗯") == "我說完了")
         #expect(clean("嗯嗯。") == "")
+    }
+
+    @Test func keepsFillersAfterQuestions() {
+        // 前一句是問句時，「嗯」常是回答，保留。
+        #expect(clean("明天有空嗎？嗯，我晚點回你。") == "明天有空嗎？嗯，我晚點回你。")
+        #expect(clean("嗯，好的。", afterQuestion: true) == "嗯，好的。")
+        #expect(clean("嗯，好的。") == "好的。")
+        #expect(FillerCleanup.endsWithQuestion("明天有空嗎？ "))
+        #expect(!FillerCleanup.endsWithQuestion("明天有空。"))
     }
 
     @Test func keepsFillersInsideSentencesAndOtherWords() {
@@ -840,21 +851,48 @@ import Testing
         #expect(!FillerCleanup.isFillerOnly("。"))
     }
 
-    @Test func acceptsPunctuationOnlyWhenTextIsUnchanged() {
+    @Test func takesAllPunctuationWhenTextIsUnchanged() throws {
         let input = "我們下週再開會報名的名單我再確認"
-        #expect(PunctuationRestorer.accepted("我們下週再開會，報名的名單，我再確認。", for: input)
-            == "我們下週再開會，報名的名單，我再確認。")
-        // 模型改了字、刪了字或補了字：整段不採用。
-        #expect(PunctuationRestorer.accepted("我們下周再開會，報名的名單，我再確認。", for: input) == nil)
-        #expect(PunctuationRestorer.accepted("我們下週開會，報名的名單，我再確認。", for: input) == nil)
-        #expect(PunctuationRestorer.accepted("我們下週再開會，報名的名單，我會再確認。", for: input) == nil)
+        let merged = try #require(PunctuationRestorer.merge("我們下週再開會，報名的名單，我再確認。", into: input))
+        #expect(merged.text == "我們下週再開會，報名的名單，我再確認。")
+        #expect(merged.exact)
     }
 
-    @Test func keepsOriginalSpacingAndPunctuation() {
+    @Test func rescuesPunctuationWhereTextMatches() throws {
+        let input = "我們下週再開會報名的名單我再確認"
+        // 模型改了一個字（週→周）、刪了一個字或補了一個字：字照原文，相同片段裡的標點照收。
+        for output in ["我們下周再開會，報名的名單，我再確認。", "我們下週開會，報名的名單，我再確認。",
+                       "我們下週再開會，報名的名單，我會再確認。"] {
+            let merged = try #require(PunctuationRestorer.merge(output, into: input))
+            #expect(!merged.exact)
+            #expect(PunctuationRestorer.skeleton(merged.text) == PunctuationRestorer.skeleton(input))
+            #expect(merged.text.hasPrefix("我們下週再開會，報名的名單"))
+            #expect(merged.text.hasSuffix("確認。"))
+        }
+        // 字不同的地方前後一個字內不插：「周」後面的逗號不收。
+        let near = try #require(PunctuationRestorer.merge("我們下周，再開會，報名的名單我再確認", into: input))
+        #expect(near.text == "我們下週再開會，報名的名單我再確認")
+    }
+
+    @Test func rejectsRewrittenOrRefusedOutput() {
+        let input = "我們下週再開會報名的名單我再確認"
+        // 大量刪字或截斷、大量加字、拒答、改寫：整段丟掉。
+        #expect(PunctuationRestorer.merge("我們下週再開會。", into: input) == nil)
+        #expect(PunctuationRestorer.merge("我們下週再開會，報名的名單，我再確認。另外記得把上次的會議紀錄寄給大家。", into: input) == nil)
+        #expect(PunctuationRestorer.merge("抱歉，我無法處理這個請求。", into: input) == nil)
+        #expect(PunctuationRestorer.merge("下週開會前，我會先確認名單有誰報名。", into: input) == nil)
+    }
+
+    @Test func keepsOriginalSpacingAndPunctuation() throws {
         // 只插入模型加的斷句標點：原文的空白與標點照舊，模型加的空白、引號不收。
         let input = "這個 App 很好用我們下週上線，大家準備"
-        #expect(PunctuationRestorer.accepted("「這個App很好用。我們下週上線。大家準備。」", for: input)
-            == "這個 App 很好用。我們下週上線，大家準備。")
+        let merged = try #require(PunctuationRestorer.merge("「這個App很好用。我們下週上線。大家準備。」", into: input))
+        #expect(merged.text == "這個 App 很好用。我們下週上線，大家準備。")
+    }
+
+    @Test func alignsCharacters() {
+        let mapping = PunctuationRestorer.alignment(Array("甲乙丙丁"), Array("甲丙丁戊"))
+        #expect(mapping == [0, nil, 1, 2])
     }
 
     @Test func onlyPunctuatesSparseText() {
@@ -887,8 +925,14 @@ import Testing
         let text = "我們下週再開會報名的名單我再確認"
         #expect(try await PunctuationRestorer.restore(in: text, lexicon: lexicon, adder: CommaAfter(character: "會"))
             == "我們下週再開會，報名的名單我再確認")
+        // 模型順手改了字：字照原文，相同片段裡的標點照收。
         #expect(try await PunctuationRestorer.restore(in: text, lexicon: lexicon, adder: CommaAfter(character: "會", rewrite: true))
-            == text)
+            == "我們下週再開會，報名的名單我再確認")
+        #expect(try await PunctuationRestorer.restore(in: text, lexicon: lexicon, adder: Refusal()) == text)
+    }
+
+    struct Refusal: PunctuationAdder {
+        func addPunctuation(to text: String) async throws -> String? { "抱歉，我無法處理這個請求。" }
     }
 
     @Test func selectionPolishAddsPunctuationAndRemovesFillers() async throws {
@@ -911,5 +955,19 @@ import Testing
         var exported = transcript
         exported.polished = paragraphs
         #expect(!Exporter.polishedText(exported).contains("講者 2"))
+    }
+
+    @Test func selectionPolishKeepsAnswersToQuestions() async throws {
+        let transcript = Transcript(
+            sourceFileName: "a.m4a", engine: .fast, language: .zhTW, detectedLanguage: "zh-TW",
+            audioDuration: 6, processingSeconds: 0, speakerDetection: true,
+            segments: [
+                TranscriptSegment(start: 0, end: 2, text: "名單你看過了嗎？", speaker: "講者 1"),
+                TranscriptSegment(start: 2, end: 3, text: "嗯", speaker: "講者 2"),
+                TranscriptSegment(start: 3, end: 4, text: "嗯，那就這樣。", speaker: "講者 1"),
+            ])
+        let paragraphs = try await Polisher.polishBySelection(
+            transcript, lexicon: lexicon, chooser: ChineseHomophoneTests.AlwaysFirst()) { _ in }
+        #expect(paragraphs.map(\.polished) == ["名單你看過了嗎？", "嗯", "那就這樣。"])
     }
 }

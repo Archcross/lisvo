@@ -12,8 +12,8 @@ public enum PolisherAvailability: Sendable, Equatable {
 /// - 中文（台灣）：模型不改寫文字。依序做三件事：
 ///   1. 同音字：程式用字庫依讀音列出讀音相同或相近的整句（ChineseHomophoneCandidates），
 ///      模型只回答哪一句最通順，字庫排名第一的句子要模型正反兩次都選中才改。
-///   2. 補標點：標點很少的段落請模型只加標點，拿掉標點後字要和原文完全相同才採用（PunctuationRestorer）。
-///   3. 口頭禪：用規則刪單獨的「嗯」「呃」、收重複字（FillerCleanup）。
+///   2. 補標點：標點很少的段落請模型只加標點，只在模型輸出和原文字相同的片段裡插入它加的標點（PunctuationRestorer）。
+///   3. 口頭禪：用規則刪單獨的「嗯」「呃」（問句後的保留）、收重複字（FillerCleanup）。
 ///   自由改寫會把口語改成書面語、補上原文沒有的字，而使用者常點逐字稿聽原句對照。
 /// - 其他語言：整段交給模型修錯字、補標點、刪贅字（polishFreeform）。小模型一次能讀的文字量有限，
 ///   太長的段落按句子切開，每批用新的對話；模型輸出長度差太多時視為改壞了，保留原文。
@@ -187,16 +187,21 @@ public enum Polisher {
         let pieces = chunks(from: transcript.segments, separator: separator)
         onEvent(.status("AI 潤飾"))
         var paragraphs: [PolishedParagraph] = []
+        // 前一句（可能是上一位講者說的）的原文，用來判斷「嗯」是不是在回答問題。
+        var previousPart = ""
         for (index, chunk) in pieces.enumerated() {
             try Task.checkCancellation()
+            let chunkFollowsQuestion = FillerCleanup.endsWithQuestion(previousPart)
             // 整句只有「嗯」「呃」的先拿掉（單獨成句）；句子之間沒有分隔符號，接起來後就看不出它是單獨一句。
+            // 前一句是問句時保留，這時的「嗯」常是回答。
             var kept: [String] = []
             for part in chunk.parts {
-                if FillerCleanup.isFillerOnly(part) {
+                if FillerCleanup.isFillerOnly(part), !FillerCleanup.endsWithQuestion(previousPart) {
                     onFiller?(FillerCleanup.Edit(context: "[\(part)→]（整句）"))
                 } else {
                     kept.append(part)
                 }
+                previousPart = part
             }
             var polished = try await correctHomophones(
                 in: kept.joined(separator: separator), lexicon: lexicon, chooser: chooser, onRecord: onRecord)
@@ -204,7 +209,7 @@ public enum Polisher {
                 polished = try await PunctuationRestorer.restore(
                     in: polished, lexicon: lexicon, adder: punctuator, onRecord: onPunctuation)
             }
-            let cleaned = FillerCleanup.clean(polished, lexicon: lexicon)
+            let cleaned = FillerCleanup.clean(polished, lexicon: lexicon, afterQuestion: chunkFollowsQuestion)
             cleaned.edits.forEach { onFiller?($0) }
             polished = cleaned.text
             paragraphs.append(PolishedParagraph(

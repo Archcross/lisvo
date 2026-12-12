@@ -20,6 +20,20 @@ enum SpeakerChoice {
     }
 }
 
+enum UpdateDialogState: Identifiable, Equatable {
+    case available(current: SemanticVersion, release: ReleaseInfo)
+    case upToDate(version: String)
+    case failed(String)
+
+    var id: String {
+        switch self {
+        case .available(_, let release): "available-\(release.tagName)"
+        case .upToDate(let version): "upToDate-\(version)"
+        case .failed(let message): "failed-\(message)"
+        }
+    }
+}
+
 @MainActor
 @Observable
 final class AppModel {
@@ -146,6 +160,18 @@ final class AppModel {
     private var unfinishedInFlight = false
     private var unfinishedLastRequested: Date?
 
+    var autoCheckUpdates: Bool {
+        didSet { UserDefaults.standard.set(autoCheckUpdates, forKey: Keys.autoCheckUpdates) }
+    }
+    private(set) var availableUpdate: ReleaseInfo?
+    private(set) var isCheckingUpdates = false
+    var updateDialog: UpdateDialogState?
+    private var updateCheckTask: Task<Void, Never>?
+
+    static var currentAppVersion: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.0"
+    }
+
     /// 翻譯工作依序處理的項目。
     private enum TranslationJob {
         /// 遇到標點的一段，譯文存進快取。
@@ -171,6 +197,8 @@ final class AppModel {
         static let liveTranslation = "liveTranslation"
         static let liveSource = "liveSource"
         static let liveAudio = "liveAudio"
+        static let autoCheckUpdates = "autoCheckUpdates"
+        static let skippedUpdateVersion = "skippedUpdateVersion"
     }
 
     init() {
@@ -192,9 +220,17 @@ final class AppModel {
         liveSource = source
         liveAudio = defaults.string(forKey: Keys.liveAudio).flatMap(LiveAudioSource.init(rawValue:)) ?? .system
         liveTranslation = savedTranslation.isAvailable(listening: source) ? savedTranslation : .off
+        autoCheckUpdates = defaults.object(forKey: Keys.autoCheckUpdates) as? Bool ?? true
         inbox = Self.prepareInbox()
         if mode == .fast, language == .auto { language = .zhTW }
         startWatchingInbox()
+        if autoCheckUpdates {
+            updateCheckTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(2))
+                guard !Task.isCancelled else { return }
+                self?.checkForUpdates(manual: false)
+            }
+        }
     }
 
     // MARK: - 選檔
@@ -803,5 +839,61 @@ final class AppModel {
             // 保險起見，同樣的提示只顯示一次。
             if !notices.contains(text) { notices.append(text) }
         }
+    }
+
+    // MARK: - 遠端更新檢查
+
+    func checkForUpdates(manual: Bool) {
+        guard !isCheckingUpdates else { return }
+        if manual {
+            updateCheckTask?.cancel()
+        }
+        isCheckingUpdates = true
+        updateCheckTask = Task {
+            defer { isCheckingUpdates = false }
+            do {
+                let result = try await UpdateChecker().check(currentVersion: Self.currentAppVersion)
+                guard !Task.isCancelled else { return }
+                switch result {
+                case .updateAvailable(let current, let release):
+                    let skipped = UserDefaults.standard.string(forKey: Keys.skippedUpdateVersion)
+                    if !manual, skipped == release.version.description { return }
+                    availableUpdate = release
+                    if manual {
+                        updateDialog = .available(current: current, release: release)
+                    }
+                case .upToDate:
+                    availableUpdate = nil
+                    if manual {
+                        updateDialog = .upToDate(version: Self.currentAppVersion)
+                    }
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                if manual {
+                    updateDialog = .failed(error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    func showAvailableUpdateDetails() {
+        guard let release = availableUpdate else { return }
+        let current = SemanticVersion(Self.currentAppVersion) ?? SemanticVersion(major: 0, minor: 0, patch: 0)
+        updateDialog = .available(current: current, release: release)
+    }
+
+    func openReleasePage(_ url: URL = UpdateChecker.defaultReleasesPage) {
+        NSWorkspace.shared.open(url)
+    }
+
+    func skipUpdate(_ release: ReleaseInfo) {
+        UserDefaults.standard.set(release.version.description, forKey: Keys.skippedUpdateVersion)
+        availableUpdate = nil
+        updateDialog = nil
+    }
+
+    func dismissUpdateBanner() {
+        availableUpdate = nil
     }
 }

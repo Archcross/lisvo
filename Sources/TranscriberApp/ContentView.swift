@@ -9,6 +9,7 @@ struct ContentView: View {
     @State private var isDropTargeted = false
 
     var body: some View {
+        @Bindable var model = model
         VStack(spacing: 0) {
             controls
                 .padding(16)
@@ -28,14 +29,30 @@ struct ContentView: View {
             await LiveTranslator.prepareDownload(LiveTranslator.SessionBox(session))
             await model.translationDownloadFinished()
         }
+        .sheet(item: $model.updateDialog) { state in
+            UpdateDialogView(
+                state: state,
+                onOpenRelease: { model.openReleasePage($0) },
+                onSkip: { model.skipUpdate($0) },
+                onClose: { model.updateDialog = nil }
+            )
+        }
     }
 
     // MARK: - 上方：輸入、輸出、選項
 
-    /// 上方四列用同一種外觀（見 ControlRow）：音檔、輸出、檔案轉錄、即時字幕。
+    /// 上方各列用同一種外觀（見 ControlRow）：更新橫幅（有新版時）、音檔、輸出、檔案轉錄、即時字幕。
     private var controls: some View {
         @Bindable var model = model
         return VStack(spacing: RowMetrics.gap) {
+            if let release = model.availableUpdate {
+                UpdateBannerRow(
+                    release: release,
+                    onShowDetails: model.showAvailableUpdateDetails,
+                    onDownload: { model.openReleasePage(release.releaseURL) },
+                    onDismiss: model.dismissUpdateBanner
+                )
+            }
             PathRow(
                 symbol: model.isLive ? model.liveAudioInUse.symbol : "waveform",
                 title: "音檔",
@@ -211,6 +228,23 @@ struct ContentView: View {
             Spacer(minLength: 0)
             if case .finished = model.phase {
                 Button("在 Finder 顯示", action: model.revealResult)
+            }
+            if model.isCheckingUpdates {
+                HStack(spacing: 4) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("檢查中…")
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Button {
+                    model.checkForUpdates(manual: true)
+                } label: {
+                    Label("檢查更新", systemImage: "arrow.triangle.2.circlepath")
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .help("目前版本 \(AppModel.currentAppVersion)，檢查 GitHub 是否有新版本")
             }
         }
         .font(.callout)
@@ -432,5 +466,159 @@ enum SpeakerPalette {
     static func color(for speaker: String) -> Color {
         let number = Int(speaker.filter(\.isNumber)) ?? 1
         return colors[(max(1, number) - 1) % colors.count]
+    }
+}
+
+/// 偵測到 GitHub 有新版時，在控制列最上方顯示的提示列，外觀與 ControlRow 一致。
+private struct UpdateBannerRow: View {
+    let release: ReleaseInfo
+    let onShowDetails: () -> Void
+    let onDownload: () -> Void
+    let onDismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "arrow.down.circle.fill")
+                .frame(width: 18)
+                .foregroundStyle(Color.accentColor)
+            Text("有新版本 Lisvo \(release.version.description)")
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            Button("查看更新", action: onShowDetails)
+                .buttonStyle(.bordered)
+            Button("前往下載", action: onDownload)
+                .buttonStyle(.borderedProminent)
+            Button(action: onDismiss) {
+                Image(systemName: "xmark")
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.borderless)
+            .help("暫時隱藏此提示")
+        }
+        .padding(.horizontal, 12)
+        .frame(height: RowMetrics.height)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color.accentColor.opacity(0.12))
+        )
+    }
+}
+
+/// 檢查更新的結果彈窗（新版本詳情、已是最新、錯誤訊息）。
+private struct UpdateDialogView: View {
+    let state: UpdateDialogState
+    let onOpenRelease: (URL) -> Void
+    let onSkip: (ReleaseInfo) -> Void
+    let onClose: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            switch state {
+            case .available(let current, let release):
+                availableBody(current: current, release: release)
+            case .upToDate(let version):
+                messageBody(
+                    symbol: "checkmark.circle.fill",
+                    symbolColor: .green,
+                    title: "目前已是最新版本（\(version)）",
+                    message: "你使用的 Lisvo 已經是 GitHub 上最新的公開版本。"
+                ) {
+                    Button("好", action: onClose)
+                        .keyboardShortcut(.defaultAction)
+                        .buttonStyle(.borderedProminent)
+                }
+            case .failed(let message):
+                messageBody(
+                    symbol: "exclamationmark.triangle.fill",
+                    symbolColor: .orange,
+                    title: "檢查更新失敗",
+                    message: message
+                ) {
+                    Button("打開下載頁") {
+                        onOpenRelease(UpdateChecker.defaultReleasesPage)
+                        onClose()
+                    }
+                    Button("好", action: onClose)
+                        .keyboardShortcut(.defaultAction)
+                        .buttonStyle(.borderedProminent)
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 440)
+    }
+
+    @ViewBuilder
+    private func availableBody(current: SemanticVersion, release: ReleaseInfo) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: "arrow.down.circle.fill")
+                .font(.system(size: 28))
+                .foregroundStyle(Color.accentColor)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("有新版本可用")
+                    .font(.headline)
+                Text("目前版本 \(current.description) → 新版本 \(release.version.description)")
+                    .foregroundStyle(.secondary)
+            }
+        }
+
+        ScrollView {
+            Text(release.notes.isEmpty ? "詳情請見 GitHub 發佈頁面。" : release.notes)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .textSelection(.enabled)
+        }
+        .frame(minHeight: 110, maxHeight: 200)
+        .padding(10)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color.primary.opacity(0.05))
+        )
+
+        HStack {
+            Button("略過此版本") {
+                onSkip(release)
+            }
+            Spacer()
+            Button("稍後再說", action: onClose)
+                .keyboardShortcut(.cancelAction)
+            if let downloadURL = release.downloadURL {
+                Button("下載 ZIP") {
+                    onOpenRelease(downloadURL)
+                    onClose()
+                }
+            }
+            Button("前往發佈頁") {
+                onOpenRelease(release.releaseURL)
+                onClose()
+            }
+            .keyboardShortcut(.defaultAction)
+            .buttonStyle(.borderedProminent)
+        }
+    }
+
+    @ViewBuilder
+    private func messageBody<Actions: View>(
+        symbol: String,
+        symbolColor: Color,
+        title: String,
+        message: String,
+        @ViewBuilder actions: () -> Actions
+    ) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: symbol)
+                .font(.system(size: 26))
+                .foregroundStyle(symbolColor)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .font(.headline)
+                Text(message)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        HStack {
+            Spacer()
+            actions()
+        }
     }
 }

@@ -134,6 +134,10 @@ Lisvo 沒有經過 Apple 公證（notarization）。公證要先加入 Apple 付
 - 精準模式第一次使用會下載 Whisper 模型，分講者第一次使用會下載分講者模型，都要連網。
 - 第三方套件的授權全文放在 App 裡：在 `Lisvo.app` 按右鍵「顯示套件內容」，位置是 `Contents/Resources/Licenses`。
 
+### 檢查更新
+
+App 內可從主視窗右下角「檢查更新」按鈕或選單列「聽字 > 檢查更新…」手動檢查新版，也能勾選／取消「啟動時自動檢查更新」。檢查過程只會向 GitHub Releases API 查詢公開的最新版本資訊並引導至下載頁面，不會上傳任何本機資料。
+
 ## 開發
 
 需要 Xcode 26 以上（macOS 26 SDK）。

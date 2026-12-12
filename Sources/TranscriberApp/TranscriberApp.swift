@@ -15,6 +15,11 @@ struct TranscriberApp: App {
         }
         .defaultSize(width: 760, height: 680)
         .commands {
+            CommandGroup(after: .appInfo) {
+                Button("檢查更新…") { model.checkForUpdates(manual: true) }
+                    .disabled(model.isCheckingUpdates)
+                Toggle("啟動時自動檢查更新", isOn: Bindable(model).autoCheckUpdates)
+            }
             // 不放在「新增」位置：macOS 開檔或重新啟動 App 時會自動觸發「新增」，會意外跳出選檔視窗。
             CommandGroup(replacing: .newItem) {}
             CommandGroup(after: .importExport) {

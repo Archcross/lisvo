@@ -971,3 +971,116 @@ import Testing
         #expect(paragraphs.map(\.polished) == ["名單你看過了嗎？", "嗯", "那就這樣。"])
     }
 }
+
+@Suite struct UpdateCheckerTests {
+    @Test func parsesAndComparesSemanticVersions() {
+        #expect(SemanticVersion("v0.1.2") == SemanticVersion(major: 0, minor: 1, patch: 2))
+        #expect(SemanticVersion("V1.2") == SemanticVersion(major: 1, minor: 2, patch: 0))
+        #expect(SemanticVersion("v0.2.0-beta.1+42") == SemanticVersion(major: 0, minor: 2, patch: 0))
+        #expect(SemanticVersion("  0.10.1 ") == SemanticVersion(major: 0, minor: 10, patch: 1))
+        #expect(SemanticVersion("") == nil)
+        #expect(SemanticVersion("1") == nil)
+        #expect(SemanticVersion("v1.2.3.4") == nil)
+        #expect(SemanticVersion("v1.a.0") == nil)
+
+        // 數值比較：0.1.10 > 0.1.2（避免字典序誤判）。
+        #expect(SemanticVersion("0.1.10")! > SemanticVersion("0.1.2")!)
+        #expect(SemanticVersion("0.2.0")! > SemanticVersion("0.1.99")!)
+        #expect(SemanticVersion("1.0.0")! > SemanticVersion("0.99.99")!)
+    }
+
+    @Test func parsesGitHubReleaseAndZipAsset() throws {
+        let json = """
+        {
+          "tag_name": "v0.2.0",
+          "name": "Lisvo 0.2.0",
+          "body": "新增遠端更新檢查。",
+          "html_url": "https://github.com/Archcross/lisvo/releases/tag/v0.2.0",
+          "published_at": "2026-12-13T01:00:00Z",
+          "assets": [
+            {
+              "name": "SHA256SUMS.txt",
+              "browser_download_url": "https://github.com/Archcross/lisvo/releases/download/v0.2.0/SHA256SUMS.txt"
+            },
+            {
+              "name": "Lisvo-0.2.0.zip",
+              "browser_download_url": "https://github.com/Archcross/lisvo/releases/download/v0.2.0/Lisvo-0.2.0.zip"
+            }
+          ]
+        }
+        """
+        let info = try UpdateChecker.parseRelease(from: Data(json.utf8))
+        #expect(info.version == SemanticVersion(major: 0, minor: 2, patch: 0))
+        #expect(info.tagName == "v0.2.0")
+        #expect(info.name == "Lisvo 0.2.0")
+        #expect(info.notes == "新增遠端更新檢查。")
+        #expect(info.releaseURL.absoluteString == "https://github.com/Archcross/lisvo/releases/tag/v0.2.0")
+        #expect(info.downloadURL?.absoluteString == "https://github.com/Archcross/lisvo/releases/download/v0.2.0/Lisvo-0.2.0.zip")
+        #expect(info.publishedAt != nil)
+    }
+
+    @Test func parseReleaseAllowsMissingZipAsset() throws {
+        let json = """
+        {
+          "tag_name": "v0.1.3",
+          "html_url": "https://github.com/Archcross/lisvo/releases/tag/v0.1.3",
+          "assets": []
+        }
+        """
+        let info = try UpdateChecker.parseRelease(from: Data(json.utf8))
+        #expect(info.name == "v0.1.3")
+        #expect(info.notes.isEmpty)
+        #expect(info.downloadURL == nil)
+    }
+
+    @Test func checkReturnsUpdateAvailableAndUpToDate() async throws {
+        let json = """
+        {
+          "tag_name": "v0.2.0",
+          "name": "0.2.0",
+          "body": "修正問題",
+          "html_url": "https://github.com/Archcross/lisvo/releases/tag/v0.2.0"
+        }
+        """
+        let checker = makeStubChecker(statusCode: 200, body: json)
+
+        let available = try await checker.check(currentVersion: "0.1.2")
+        guard case .updateAvailable(let current, let release) = available else {
+            Issue.record("預期應回傳 updateAvailable")
+            return
+        }
+        #expect(current == SemanticVersion(major: 0, minor: 1, patch: 2))
+        #expect(release.version == SemanticVersion(major: 0, minor: 2, patch: 0))
+
+        let upToDate = try await checker.check(currentVersion: "0.2.0")
+        #expect(upToDate == .upToDate(
+            current: SemanticVersion(major: 0, minor: 2, patch: 0),
+            latest: SemanticVersion(major: 0, minor: 2, patch: 0)
+        ))
+    }
+
+    @Test func checkMapsHTTPErrorsAndInvalidJSON() async {
+        let rateLimited = makeStubChecker(statusCode: 403, body: "{}")
+        await #expect(throws: UpdateCheckError.rateLimited) {
+            try await rateLimited.check(currentVersion: "0.1.2")
+        }
+
+        let notFound = makeStubChecker(statusCode: 404, body: "{}")
+        await #expect(throws: UpdateCheckError.notFound) {
+            try await notFound.check(currentVersion: "0.1.2")
+        }
+
+        let malformed = makeStubChecker(statusCode: 200, body: "not-json")
+        await #expect(throws: UpdateCheckError.invalidReleaseData) {
+            try await malformed.check(currentVersion: "0.1.2")
+        }
+    }
+
+    private func makeStubChecker(statusCode: Int, body: String) -> UpdateChecker {
+        let url = UpdateChecker.defaultLatestReleaseAPI
+        return UpdateChecker(endpoint: url) { request in
+            let response = HTTPURLResponse(url: request.url ?? url, statusCode: statusCode, httpVersion: nil, headerFields: nil)!
+            return (Data(body.utf8), response)
+        }
+    }
+}

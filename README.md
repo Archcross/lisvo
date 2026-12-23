@@ -134,7 +134,8 @@ curl -fsSL https://raw.githubusercontent.com/Archcross/lisvo/main/scripts/instal
 ```
 
 腳本從 GitHub 下載最新版，核對檔案指紋（SHA-256）和簽章後裝進「應用程式」，不用管理員密碼，也不改系統設定。
-任何一步失敗都會保留原本的版本；Lisvo 開著時會請你先結束。
+任何一步失敗都會保留原本的版本；已經是最新版就不會重裝。
+更新時 Lisvo 開著會自動關閉，進行中的字幕或轉錄由 Lisvo 先詢問；0.1.2 以前的版本不會問，所以改在終端機確認。
 Lisvo 沒有經過 Apple 公證，用這種方式安裝時 macOS 不會要求「強制打開」，等於由你自己決定信任它；
 執行前可以先看 [腳本內容](scripts/install.sh)。
 

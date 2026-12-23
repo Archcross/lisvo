@@ -26,7 +26,7 @@ main() {
   [[ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" == 1 ]] || fail "Lisvo 只支援 Apple 晶片的 Mac。"
   [[ -d "$folder" ]] || fail "找不到資料夾：$folder"
   [[ -w "$folder" ]] || fail "這個帳號不能寫入 $folder。請用管理員帳號執行，或用 LISVO_INSTALL_DIR 指定別的資料夾。"
-  check_not_running "$app"
+  autoload -Uz is-at-least
 
   work="$(mktemp -d)"
   print "查詢最新版…"
@@ -45,6 +45,14 @@ main() {
   [[ "$url" == "https://github.com/$repo/releases/download/"* ]] || fail "最新版裡找不到安裝檔。"
   [[ "$digest" =~ '^sha256:[0-9a-f]{64}$' ]] || fail "GitHub 沒有提供檔案指紋，為了安全先不安裝。"
 
+  # 已經是同一版或更新就不換，免得把自己建置的新版換回舊版。App 壞掉時照樣重裝。
+  local latest="${${name#Lisvo-}%.zip}" current=""
+  [[ ! -e "$app" ]] || current="$(plist "$app" CFBundleShortVersionString)"
+  if [[ -n "$current" ]] && is-at-least "$latest" "$current" && codesign --verify --deep --strict "$app" 2>/dev/null; then
+    print "已經是最新版（目前 $current，GitHub 上是 $latest），不用更新。"
+    return 0
+  fi
+
   print "下載 $name…"
   curl -fL --proto '=https' --retry 2 --progress-bar -o "$work/Lisvo.zip" "$url" || fail "下載失敗，請再試一次。"
   [[ "sha256:$(shasum -a 256 "$work/Lisvo.zip" | cut -d ' ' -f 1)" == "$digest" ]] \
@@ -58,11 +66,10 @@ main() {
   codesign --verify --deep --strict "$new" 2>/dev/null || fail "App 的簽章不完整，沒有安裝。"
 
   local needs="$(plist "$new" LSMinimumSystemVersion)" system="$(sw_vers -productVersion)"
-  autoload -Uz is-at-least
   is-at-least "$needs" "$system" || fail "這一版需要 macOS $needs 以上，這台是 $system。"
 
-  # 下載期間可能又打開了。
-  check_not_running "$app"
+  # 新版都檢查好了才關，前面任何一步失敗都不會打斷使用中的 Lisvo。
+  quit_running "$app" "$current"
   if [[ -e "$app" ]]; then mv "$app" "$stage/old.app"; fi
   mv "$new" "$app" || fail "無法放進 $folder，已保留原本的版本。"
 
@@ -75,11 +82,32 @@ fail() {
   exit 1
 }
 
-check_not_running() {
-  # 直接問哪個程式開著這個檔案。比對 ps 的文字不可靠：路徑有中文時會被改寫。
-  if [[ -n "$(/usr/sbin/lsof -t -- "$1/Contents/MacOS/Transcriber" 2>/dev/null || true)" ]]; then
-    fail "Lisvo 正在執行。請先結束 Lisvo，再執行一次。"
+# 直接問哪個程式開著這個檔案。比對 ps 的文字不可靠：路徑有中文時會被改寫。
+running_pids() { /usr/sbin/lsof -t -- "$1/Contents/MacOS/Transcriber" 2>/dev/null || true; }
+
+# 請 Lisvo 正常結束，跟按 ⌘Q 一樣，絕不強制關閉。
+quit_running() {
+  local pids="$(running_pids "$1")" pid="" answer=""
+  [[ -n "$pids" ]] || return 0
+
+  # 0.1.2 以前的版本被要求結束時不會先問，進行中的字幕或轉錄會直接消失，所以由這裡問。
+  if [[ -z "$2" ]] || is-at-least "$2" 0.1.2; then
+    { : > /dev/tty } 2>/dev/null || fail "Lisvo 正在執行。請先結束 Lisvo，再執行一次。"
+    print -n "Lisvo 正在執行。關閉會中斷進行中的字幕或轉錄，要關閉並更新嗎？[y/N] " > /dev/tty
+    read -r answer < /dev/tty || answer=""
+    [[ "$answer" == [yY]* ]] || fail "你選擇不關閉 Lisvo，沒有更新。"
   fi
+
+  print "正在關閉 Lisvo…（如果 Lisvo 跳出詢問，請在那裡選擇）"
+  for pid in ${(f)pids}; do
+    osascript -l JavaScript -e "ObjC.import('AppKit'); const app = $.NSRunningApplication.runningApplicationWithProcessIdentifier($pid); if (!app.isNil()) app.terminate" \
+      < /dev/null > /dev/null 2>&1 || true
+  done
+  local -i deadline=$(( SECONDS + 90 ))
+  while [[ -n "$(running_pids "$1")" ]]; do
+    (( SECONDS < deadline )) || fail "Lisvo 還開著，沒有更新。請結束 Lisvo 後再執行一次。"
+    sleep 0.5
+  done
 }
 
 json() { plutil -extract "$1" raw -o - "$work/release.json" 2>/dev/null; }

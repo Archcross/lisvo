@@ -19,6 +19,16 @@ and shows live captions with translation, all on your Mac.
   - 精準：先分講者，再把每位講者連續說話的那段聲音分別交給 Whisper。WhisperKit 對中文的逐字時間不可靠，
     用字詞時間對講者會錯，所以改成這樣；代價是少了跨講者的前後文，偶爾會有錯字。
 - **分講者**：FluidAudio 的離線 VBx 流程（pyannote 分段＋WeSpeaker 聲紋），跑在 Neural Engine。可自動判斷人數或指定人數。
+- **講者改名**：轉錄完成後，「講者」列列出每位講者，點一下就能改名，已匯出的檔案一起更新；你自己改過的檔案不動。兩位講者改成同一個名字就會合併。
+- **認出講者**（選用）：改名時勾「記住這個人的聲音」，之後轉錄會比對聲紋。
+  - 夠像就直接標名字；不夠確定只提示「可能是某某？」由你確認；不像就維持「講者 1」。說話不到 10 秒的講者不記也不比對。
+  - 只有讀取聲紋（比對、查看或刪除名單）時才要 Touch ID，沒有指紋可用時改用這台 Mac 的登入密碼。逐字稿先存好才比對，取消也不影響。
+    iPhone 傳來的檔案不會主動跳驗證，要認人時按「辨認講者」。
+  - 人名與聲紋逐筆加密，只存在這台 Mac。金鑰由安全晶片（Secure Enclave）產生，拿不出晶片，檔案複製到別台電腦也解不開；
+    重置或更換 Mac 後要重新記。聲紋不寫進逐字稿，也不放 iCloud。聲紋能辨認個人，記住別人的聲音前請先取得對方同意。
+  - 門檻用 20 份錄音量過（各取前 20 分鐘）：同一份錄音裡，同一人前後半段的相似度都在 0.90 以上，不同人最高約 0.64；
+    跨錄音互比時，0.64～0.80 之間幾乎沒有落點。所以 0.75 以上直接標名，0.67～0.75 只提示。跨錄音的結果沒有逐一人工核對，
+    換麥克風、多人搶話時仍可能認錯，請看一眼再用。
 - **中文字形修正**（中文（台灣），自動）：Mac 內建辨識常把「只是」「上面」「回到」「系統」「注意」轉成「隻是」「上麵」「迴到」「係統」「註意」，「帳號」寫成「賬號」，
   精準模式的簡轉繁也會把「了解」「干擾」轉成「瞭解」「乾擾」。Lisvo 用字庫判斷哪個寫法能和前後字組成常用的詞，換成那個；
   組不成詞的不動（「一隻貓」「吃麵」照舊）。不用 AI，快速、精準模式與即時字幕都會做，不必開 Apple Intelligence。
@@ -165,12 +175,16 @@ swift run transcriber-cli 音檔.m4a --live --speed 1
 # 對已轉好的逐字稿 JSON 重跑中文校正，印出改了哪些字與花費時間（不改原檔）
 swift run transcriber-cli 逐字稿.json --recheck forms      # 字形修正
 swift run transcriber-cli 逐字稿.json --recheck polish     # AI 潤飾（同音字挑選、補標點、口頭禪）
+
+# 量聲紋認人的準確度，只印相似度，不存聲紋
+swift run transcriber-cli --voices 錄音1.m4a 錄音2.m4a
 ```
 
 模型存放位置：
 
 - Whisper：`~/Library/Application Support/Lisvo/Models/Whisper`
 - 分講者：`~/Library/Application Support/Lisvo/Models/Diarization`
+- 記住的聲音（不是模型，已加密）：`~/Library/Application Support/Lisvo/Voices/voices.json`
 - 即時字幕草稿（不是模型，存檔後就刪除）：`~/Library/Application Support/Lisvo/Drafts`
 - 快速模式與即時翻譯的語言包由系統管理
 
@@ -180,7 +194,7 @@ swift run transcriber-cli 逐字稿.json --recheck polish     # AI 潤飾（同�
 
 ## 程式結構
 
-- `Sources/TranscriberCore`：音檔轉換、兩個辨識引擎、分講者、講者對應、中文校正（字形修正與同音字挑選）、潤飾、匯出、整體流程、即時字幕與即時翻譯、iPhone 收件
+- `Sources/TranscriberCore`：音檔轉換、兩個辨識引擎、分講者、講者對應、聲紋比對與加密、中文校正（字形修正與同音字挑選）、潤飾、匯出、整體流程、即時字幕與即時翻譯、iPhone 收件
 - `Sources/TranscriberCore/Resources/Lexicon`：中文字庫（取自知音注音輸入法，見下方「第三方元件」）
 - `Sources/TranscriberApp`：SwiftUI 介面
 - `Sources/transcriber-cli`：命令列測試工具

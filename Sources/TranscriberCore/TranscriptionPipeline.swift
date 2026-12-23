@@ -44,6 +44,10 @@ public struct PipelineResult: Sendable {
     public var outputFolder: URL
     public var files: [URL]
     public var transcript: Transcript
+    /// 輸出檔案的名稱（不含副檔名），講者改名後更新檔案用。
+    public var baseName: String
+    /// 講者名稱 → 聲紋。只在記憶體裡，不寫進輸出檔。
+    public var voiceprints: [String: Voiceprint] = [:]
 }
 
 /// 一次轉錄的完整流程：讀音檔 → 轉錄（與分講者同時進行）→ 對講者 → 存原稿 → 潤飾與命名 → 匯出。
@@ -71,7 +75,7 @@ public enum TranscriptionPipeline {
 
         // 分講者和轉錄互不依賴，同時開始。
         let speakerCount = settings.speakerCount
-        let diarization: Task<[SpeakerTurn], Error>? = settings.speakerDetection
+        let diarization: Task<Diarization, Error>? = settings.speakerDetection
             ? Task {
                 try await Diarizer.shared.diarize(audio: audio.url, speakerCount: speakerCount) { event in
                     switch event {
@@ -94,17 +98,17 @@ public enum TranscriptionPipeline {
             case .accurate: WhisperEngine()
             }
             // 精準模式要先拿到分講者結果才能開始；快速模式先轉錄，之後再對講者。
-            var turnsBeforeTranscription: [SpeakerTurn]?
+            var speakers: Diarization?
             if engine.transcribesPerSpeakerTurn, let diarization {
                 onEvent(.stage(.transcription, "等待分辨講者完成"))
-                turnsBeforeTranscription = try await awaitTurns(diarization, onEvent: onEvent)
+                speakers = try await awaitDiarization(diarization, onEvent: onEvent)
             }
 
             let result = try await engine.transcribe(
                 audio: audio.url,
                 duration: audio.duration,
                 language: settings.language,
-                speakerTurns: turnsBeforeTranscription
+                speakerTurns: speakers?.turns
             ) { event in
                 switch event {
                 case .status(let text): onEvent(.stage(.transcription, text))
@@ -121,13 +125,10 @@ public enum TranscriptionPipeline {
             }
 
             var segments = result.segments
-            var hasSpeakers = turnsBeforeTranscription != nil
             if !engine.transcribesPerSpeakerTurn, let diarization {
                 onEvent(.stage(.transcription, "等待分辨講者完成"))
-                if let turns = try await awaitTurns(diarization, onEvent: onEvent) {
-                    segments = SpeakerAssigner.assign(turns: turns, to: segments)
-                    hasSpeakers = true
-                }
+                speakers = try await awaitDiarization(diarization, onEvent: onEvent)
+                if let speakers { segments = SpeakerAssigner.assign(turns: speakers.turns, to: segments) }
             }
             let chinese = TextCleanup.isChinese(language: settings.language, detectedLanguage: result.detectedLanguage)
             segments = segments.compactMap { segment in
@@ -145,12 +146,12 @@ public enum TranscriptionPipeline {
                 detectedLanguage: result.detectedLanguage,
                 audioDuration: audio.duration,
                 processingSeconds: 0,
-                speakerDetection: hasSpeakers,
+                speakerDetection: speakers != nil,
                 segments: segments
             )
             // 轉完、還沒存原稿前按了停止，照舊不存檔。
             try Task.checkCancellation()
-            return try await saveThenRefine(
+            var saved = try await saveThenRefine(
                 transcript,
                 originalName: input.deletingPathExtension().lastPathComponent,
                 outputDirectory: settings.outputDirectory,
@@ -159,6 +160,8 @@ public enum TranscriptionPipeline {
                 name: { await Titler.outputName(for: $0, fallback: $1) },
                 onEvent: onEvent
             )
+            saved.voiceprints = speakers?.voiceprints() ?? [:]
+            return saved
         } catch {
             diarization?.cancel()
             throw error
@@ -208,10 +211,11 @@ public enum TranscriptionPipeline {
         let folder = finalName == originalName
             ? originalFolder
             : uniqueFolder(in: outputDirectory, baseName: finalName, date: started)
-        var result = PipelineResult(outputFolder: originalFolder, files: originalFiles, transcript: transcript)
+        var result = PipelineResult(outputFolder: originalFolder, files: originalFiles, transcript: transcript, baseName: originalName)
         do {
             result.files = try Exporter.write(transcript, baseName: finalName, to: folder)
             result.outputFolder = folder
+            result.baseName = finalName
             if folder != originalFolder { removeOriginal(originalFiles, in: originalFolder) }
         } catch {
             onEvent(.notice("完整版存檔失敗，已保留原稿：\(error.localizedDescription)"))
@@ -249,10 +253,10 @@ public enum TranscriptionPipeline {
 
     /// 等分講者完成。等待中按下停止時，連分講者一起取消。
     /// 分講者本身失敗（例如模型下載不了）時不讓整個工作失敗：回傳 nil，改成不分講者繼續，並提示使用者。
-    private static func awaitTurns(
-        _ diarization: Task<[SpeakerTurn], Error>,
+    private static func awaitDiarization(
+        _ diarization: Task<Diarization, Error>,
         onEvent: @Sendable (PipelineEvent) -> Void
-    ) async throws -> [SpeakerTurn]? {
+    ) async throws -> Diarization? {
         do {
             return try await withTaskCancellationHandler {
                 try await diarization.value

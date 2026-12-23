@@ -4,6 +4,30 @@ import Foundation
 public enum Exporter {
     public static func write(_ transcript: Transcript, baseName name: String, to folder: URL) throws -> [URL] {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return try render(transcript, baseName: name).map { file in
+            let url = folder.appendingPathComponent(file.name)
+            try file.data.write(to: url, options: .atomic)
+            return url
+        }
+    }
+
+    /// 講者改名後更新已經匯出的檔案。使用者自己改過或刪掉的檔案不動，回傳這些檔名。
+    public static func update(from old: Transcript, to new: Transcript, baseName name: String, in folder: URL) throws -> [String] {
+        // 整個資料夾被搬走或刪掉時，用讀取錯誤告訴使用者。
+        _ = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        var skipped: [String] = []
+        for (before, after) in zip(try render(old, baseName: name), try render(new, baseName: name)) {
+            let url = folder.appendingPathComponent(after.name)
+            guard let current = try? Data(contentsOf: url), current == before.data else {
+                skipped.append(after.name)
+                continue
+            }
+            try after.data.write(to: url, options: .atomic)
+        }
+        return skipped
+    }
+
+    private static func render(_ transcript: Transcript, baseName name: String) throws -> [(name: String, data: Data)] {
         var outputs: [(String, String)] = [
             ("\(name).txt", plainText(transcript)),
             ("\(name)_時間軸.txt", timestampedText(transcript)),
@@ -14,20 +38,9 @@ public enum Exporter {
         if transcript.polished != nil {
             outputs.append(("\(name)_潤飾.txt", polishedText(transcript)))
         }
-
-        var urls: [URL] = []
-        for (fileName, content) in outputs {
-            let url = folder.appendingPathComponent(fileName)
-            try content.write(to: url, atomically: true, encoding: .utf8)
-            urls.append(url)
-        }
-
-        let jsonURL = folder.appendingPathComponent("\(name).json")
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        try encoder.encode(transcript).write(to: jsonURL, options: .atomic)
-        urls.append(jsonURL)
-        return urls
+        return try outputs.map { ($0.0, Data($0.1.utf8)) } + [("\(name).json", encoder.encode(transcript))]
     }
 
     // MARK: - 格式

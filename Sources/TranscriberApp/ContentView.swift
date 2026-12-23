@@ -29,6 +29,7 @@ struct ContentView: View {
             await LiveTranslator.prepareDownload(LiveTranslator.SessionBox(session))
             await model.translationDownloadFinished()
         }
+        .sheet(isPresented: $model.isShowingVoices) { VoicesSheet() }
         .sheet(item: $model.updateDialog) { state in
             UpdateDialogView(
                 state: state,
@@ -81,6 +82,7 @@ struct ContentView: View {
             .disabled(model.isRunning)
             transcribeRow
             liveRow
+            if !model.speakers.isEmpty { SpeakerRow() }
         }
     }
 
@@ -374,9 +376,10 @@ struct TranscriptList: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
+            let colors = SpeakerPalette.colors(for: segments)
             ScrollViewReader { proxy in
                 List(segments) { segment in
-                    SegmentRow(segment: segment, isActive: segment.id == activeID)
+                    SegmentRow(segment: segment, speakerColor: segment.speaker.flatMap { colors[$0] } ?? .secondary, isActive: segment.id == activeID)
                         .id(segment.id)
                         .contentShape(Rectangle())
                         // 點一下只播這一句，播到句尾自動停。
@@ -409,6 +412,7 @@ struct TranscriptList: View {
 
 struct SegmentRow: View {
     let segment: TranscriptSegment
+    let speakerColor: Color
     let isActive: Bool
 
     var body: some View {
@@ -420,8 +424,10 @@ struct SegmentRow: View {
             if let speaker = segment.speaker {
                 Text(speaker)
                     .font(.callout.weight(.medium))
-                    .foregroundStyle(SpeakerPalette.color(for: speaker))
+                    .foregroundStyle(speakerColor)
+                    .lineLimit(1)
                     .frame(width: 56, alignment: .leading)
+                    .help(speaker)
             }
             // 不開文字選取：選取會吃掉點擊，點句子播放就失效。要拷貝用右鍵「拷貝這句」或匯出檔。
             Text(segment.text)
@@ -462,10 +468,14 @@ enum SpeakerPalette {
         Color(red: 0.25, green: 0.45, blue: 0.30),
     ]
 
-    /// 「講者 3」取數字決定顏色，同一位講者在整份逐字稿顏色一致。
-    static func color(for speaker: String) -> Color {
-        let number = Int(speaker.filter(\.isNumber)) ?? 1
-        return colors[(max(1, number) - 1) % colors.count]
+    static func color(at index: Int) -> Color { colors[index % colors.count] }
+
+    /// 照第一次開口的順序決定顏色，改名後顏色不變。
+    static func colors(for segments: [TranscriptSegment]) -> [String: Color] {
+        segments.reduce(into: [:]) { result, segment in
+            guard let speaker = segment.speaker, result[speaker] == nil else { return }
+            result[speaker] = color(at: result.count)
+        }
     }
 }
 

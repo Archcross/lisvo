@@ -10,6 +10,8 @@ import TranscriberCore
 //       （--draft 資料夾：和 App 一樣邊說邊寫草稿，中途強制結束可以測試救回）
 //       transcriber-cli <逐字稿.json> --recheck forms|polish|freeform   對已轉好的逐字稿重跑中文校正（見 Recheck.swift）
 
+//       transcriber-cli --voices <音檔>…   量聲紋認人的準確度（見 Voices.swift）
+
 struct Options {
     var input: URL
     var engine: EngineKind = .fast
@@ -78,6 +80,16 @@ func parse() -> Options {
         }
     }
     return options
+}
+
+if CommandLine.arguments.dropFirst().first == "--voices" {
+    do {
+        try await runVoices(files: CommandLine.arguments.dropFirst(2).map { URL(fileURLWithPath: $0) })
+        exit(0)
+    } catch {
+        FileHandle.standardError.write(Data("失敗：\(error.localizedDescription)\n".utf8))
+        exit(1)
+    }
 }
 
 let options = parse()

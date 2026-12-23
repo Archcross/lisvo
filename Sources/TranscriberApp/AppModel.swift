@@ -106,6 +106,15 @@ final class AppModel {
 
     private var job: Task<Void, Never>?
 
+    /// 剛轉好的逐字稿，講者改名後用來更新已匯出的檔案。
+    private var finishedResult: PipelineResult?
+    let vault = VoiceVault()
+    private(set) var vaultIsEmpty = true
+    private(set) var isIdentifying = false
+    /// 講者 → 可能是誰。不夠確定，等使用者確認。
+    private(set) var speakerSuggestions: [String: String] = [:]
+    var isShowingVoices = false
+
     /// iPhone 分享過來的音檔所在的 iCloud 資料夾；沒開 iCloud 雲碟時是 nil，這個功能整個不啟用。
     let inbox: InboxFolders?
     private var inboxScanner = InboxScanner()
@@ -228,6 +237,7 @@ final class AppModel {
         liveTranslation = savedTranslation.isAvailable(listening: source) ? savedTranslation : .off
         autoCheckUpdates = defaults.object(forKey: Keys.autoCheckUpdates) as? Bool ?? true
         inbox = Self.prepareInbox()
+        vaultIsEmpty = vault.isEmpty
         if mode == .fast, language == .auto { language = .zhTW }
         Task { await recoverDrafts() }
         startWatchingInbox()
@@ -252,6 +262,7 @@ final class AppModel {
         inputFromInbox = fromInbox
         playback.load(url)
         playingSegmentID = nil
+        clearSpeakers()
         phase = .idle
         segments = []
         isFinalized = false
@@ -356,6 +367,7 @@ final class AppModel {
         )
 
         phase = .running
+        clearSpeakers()
         isOriginalSaved = false
         segments = []
         isFinalized = false
@@ -373,18 +385,20 @@ final class AppModel {
 
         job = Task { [weak self] in
             let outcome: Phase
+            var finished: PipelineResult?
             do {
                 let result = try await TranscriptionPipeline.run(input: inputURL, settings: settings) { event in
                     continuation.yield(event)
                 }
                 outcome = .finished(result.outputFolder)
+                finished = result
             } catch {
                 outcome = (error is CancellationError || Task.isCancelled) ? .cancelled : .failed(error.localizedDescription)
             }
             // 先把已送出的事件處理完，再切換到結束狀態，避免最後的結果被丟掉。
             continuation.finish()
             await consumer.value
-            self?.finish(outcome)
+            self?.finish(outcome, result: finished)
         }
     }
 
@@ -393,7 +407,7 @@ final class AppModel {
         stageText = "停止中"
     }
 
-    private func finish(_ newPhase: Phase) {
+    private func finish(_ newPhase: Phase, result: PipelineResult?) {
         phase = newPhase
         progress = nil
         sideStageText = ""
@@ -405,6 +419,109 @@ final class AppModel {
         }
         job = nil
         finishInboxFile(newPhase)
+        guard let result, result.transcript.speakerDetection else { return }
+        finishedResult = result
+        // 手機傳來的檔案轉完時人可能不在電腦前，不主動跳驗證，留「辨認講者」按鈕。
+        if canIdentify, !inputFromInbox { identifySpeakers() }
+    }
+
+    // MARK: - 講者
+
+    /// 轉好的逐字稿裡的講者；沒有分講者或還沒轉完時是空的。
+    var speakers: [String] { finishedResult?.transcript.speakers ?? [] }
+
+    /// 記住過聲音，而且還有沒取名、聲紋夠用的講者時，才需要讀聲紋。
+    var canIdentify: Bool {
+        !vaultIsEmpty && speakers.contains { Self.isUnnamed($0) && canRemember($0) }
+    }
+
+    static func isUnnamed(_ speaker: String) -> Bool { speaker.hasPrefix("講者 ") }
+
+    static func cleanName(_ name: String) -> String {
+        name.components(separatedBy: .newlines).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+    }
+
+    func canRemember(_ speaker: String) -> Bool {
+        (finishedResult?.voiceprints[speaker]?.seconds ?? 0) >= VoiceMatcher.minimumSeconds
+    }
+
+    func refreshVault() { vaultIsEmpty = vault.isEmpty }
+
+    private func clearSpeakers() {
+        finishedResult = nil
+        speakerSuggestions = [:]
+    }
+
+    /// 讀聲紋比對這次的講者，這時才要求驗證身分。逐字稿已經存好，取消或沒人在也不影響。
+    func identifySpeakers() {
+        guard canIdentify, !isIdentifying, let result = finishedResult else { return }
+        isIdentifying = true
+        Task {
+            defer { isIdentifying = false }
+            do {
+                let records = try await vault.records(reason: "比對這次的講者是誰")
+                // 驗證期間可能已經開始處理別的檔案。
+                guard finishedResult?.outputFolder == result.outputFolder else { return }
+                let unnamed = (finishedResult?.voiceprints ?? [:]).filter { Self.isUnnamed($0.key) }
+                let matches = VoiceMatcher.match(unnamed, with: records)
+                let certain = matches.filter(\.value.isCertain).mapValues(\.name)
+                speakerSuggestions = matches.filter { !$0.value.isCertain }.mapValues(\.name)
+                applyNames(certain)
+                if !certain.isEmpty {
+                    showNotice("已認出：\(Set(certain.values).sorted().joined(separator: "、"))")
+                } else if matches.isEmpty {
+                    showNotice("沒有認出記住的人")
+                }
+            } catch VoiceVaultError.cancelled {
+                // 使用者取消，按鈕還在，不用再提示。
+            } catch {
+                showNotice(error.localizedDescription)
+            }
+        }
+    }
+
+    func renameSpeaker(_ speaker: String, to newName: String, remember: Bool) {
+        let name = Self.cleanName(newName)
+        guard !name.isEmpty, let voiceprints = finishedResult?.voiceprints else { return }
+        if remember, let voiceprint = voiceprints[speaker] {
+            do {
+                try vault.add(VoiceRecord(name: name, voiceprint: voiceprint))
+                refreshVault()
+                showNotice("已記住\(name)的聲音")
+            } catch {
+                showNotice("聲音沒有記住：\(error.localizedDescription)")
+            }
+        }
+        applyNames([speaker: name])
+    }
+
+    /// 改名並更新已匯出的檔案。
+    private func applyNames(_ names: [String: String]) {
+        let changes = names.filter { $0.key != $0.value }
+        guard !changes.isEmpty, var result = finishedResult else { return }
+        let old = result.transcript
+        result.transcript = old.renamingSpeakers(changes)
+        for (from, to) in changes {
+            guard let moved = result.voiceprints.removeValue(forKey: from) else { continue }
+            // 兩位講者合併成同一人時，聲紋也合併。
+            let other = result.voiceprints[to]
+            result.voiceprints[to] = other.flatMap {
+                Voiceprint(averaging: [$0.vector, moved.vector], seconds: $0.seconds + moved.seconds)
+            } ?? moved
+            speakerSuggestions[from] = nil
+        }
+        finishedResult = result
+        segments = result.transcript.segments
+        do {
+            let skipped = try Exporter.update(from: old, to: result.transcript, baseName: result.baseName, in: result.outputFolder)
+            if !skipped.isEmpty { showNotice("這些檔案你改過或移走了，沒有更新講者名字：\(skipped.joined(separator: "、"))") }
+        } catch {
+            showNotice("講者名字沒有寫進檔案：\(error.localizedDescription)")
+        }
+    }
+
+    private func showNotice(_ text: String) {
+        if !notices.contains(text) { notices.append(text) }
     }
 
     // MARK: - 即時字幕
@@ -434,6 +551,7 @@ final class AppModel {
         defer { isStartingLive = false }
 
         playback.unload()
+        clearSpeakers()
         inputURL = nil
         inputFromInbox = false
         playingSegmentID = nil

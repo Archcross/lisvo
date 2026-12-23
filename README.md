@@ -123,10 +123,27 @@ Apple Intelligence 沒開、語言不支援或模型沒給出合用的標題時�
 
 ## 安裝
 
+有兩種方式，裝好的 App 一樣。
+
+### 方式一：在終端機貼一行指令
+
+打開「終端機」，貼上這一行再按 Return。更新到新版也是同一行：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Archcross/lisvo/main/scripts/install.sh | zsh
+```
+
+腳本從 GitHub 下載最新版，核對檔案指紋（SHA-256）和簽章後裝進「應用程式」，不用管理員密碼，也不改系統設定。
+任何一步失敗都會保留原本的版本；Lisvo 開著時會請你先結束。
+Lisvo 沒有經過 Apple 公證，用這種方式安裝時 macOS 不會要求「強制打開」，等於由你自己決定信任它；
+執行前可以先看 [腳本內容](scripts/install.sh)。
+
+### 方式二：下載 zip
+
 到 [Releases](https://github.com/Archcross/lisvo/releases) 下載 `Lisvo-版本.zip`，解壓縮後把 `Lisvo.app` 拖進「應用程式」資料夾。
 繁體中文系統上，App 會顯示成「聽字」。
 
-### 第一次打開會被 macOS 擋下
+### 用 zip 安裝，第一次打開會被 macOS 擋下
 
 Lisvo 沒有經過 Apple 公證（notarization）。公證要先加入 Apple 付費開發者計畫（每年 99 美元），
 這個專案目前沒有付費，所以第一次打開時 macOS 會跳出「無法打開」的警告。許多個人開發的免費、開源 Mac App 也是這樣發佈。
@@ -144,7 +161,8 @@ Lisvo 沒有經過 Apple 公證（notarization）。公證要先加入 Apple 付
 ### 其他限制
 
 - 只支援 Apple 晶片的 Mac、macOS 26 以上（見「系統需求」）。
-- 每次更新到新版，macOS 都會把它當成新的 App：「螢幕與系統錄音」與「麥克風」權限要重新允許，上面的打開步驟可能也要再做一次。
+- 0.1.2 以前的版本每次更新，macOS 都會當成新的 App，「螢幕與系統錄音」與「麥克風」權限要重新允許。之後的版本改用固定憑證簽署，
+  換過去時要再允許一次。用 zip 更新時，上面的打開步驟可能要再做一次。
 - 精準模式第一次使用會下載 Whisper 模型，分講者第一次使用會下載分講者模型，都要連網。
 - 第三方套件的授權全文放在 App 裡：在 `Lisvo.app` 按右鍵「顯示套件內容」，位置是 `Contents/Resources/Licenses`。
 
@@ -162,6 +180,9 @@ scripts/build-app.sh
 
 # 組成發佈用的 build/Lisvo-版本.zip（上傳到 GitHub Releases）
 scripts/package-release.sh
+
+# 安裝腳本：想裝到別的資料夾測試，不動「應用程式」裡的那份
+LISVO_INSTALL_DIR=資料夾 scripts/install.sh
 
 # 改了 Resources/Icon/AppIcon.svg 之後，重新產生 App 圖示（需要 brew install librsvg）
 scripts/make-icon.sh

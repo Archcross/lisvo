@@ -58,6 +58,9 @@ if [[ -d "$APP/Contents/Frameworks" ]]; then
   install_name_tool -add_rpath "@executable_path/../Frameworks" "$APP/Contents/MacOS/Transcriber" 2>/dev/null || true
 fi
 
+# 去掉除錯資訊：裡面有這台 Mac 的完整建置路徑（含使用者名稱），不該跟著 App 發布。要在簽署前做。
+strip -S "$APP/Contents/MacOS/Transcriber"
+
 IDENTITY="${LISVO_SIGN_IDENTITY:-}"
 if [[ -z "$IDENTITY" ]]; then
   # 先存成變數再比對：pipefail 下接 grep -q 可能讓 security 收到 SIGPIPE，整條判斷變成失敗。

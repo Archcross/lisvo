@@ -32,6 +32,8 @@ public enum PipelineEvent: Sendable {
     case stage(PipelineTrack, String)
     case progress(PipelineTrack, Double)
     case liveSegments([TranscriptSegment])
+    /// 原稿（已對好講者、還沒潤飾）已經存檔。
+    case originalSaved(Transcript)
     /// 最終結果（已對好講者、已潤飾）。
     case transcriptReady(Transcript)
     /// 某一步失敗但不影響整體，例如 AI 潤飾無法使用。
@@ -44,7 +46,7 @@ public struct PipelineResult: Sendable {
     public var transcript: Transcript
 }
 
-/// 一次轉錄的完整流程：讀音檔 → 轉錄（與分講者同時進行）→ 對講者 → 潤飾 → 匯出。
+/// 一次轉錄的完整流程：讀音檔 → 轉錄（與分講者同時進行）→ 對講者 → 存原稿 → 潤飾與命名 → 匯出。
 public enum TranscriptionPipeline {
     public static func run(
         input: URL,
@@ -136,7 +138,7 @@ public enum TranscriptionPipeline {
                 return copy.text.isEmpty ? nil : copy
             }
 
-            var transcript = Transcript(
+            let transcript = Transcript(
                 sourceFileName: input.lastPathComponent,
                 engine: settings.engine,
                 language: settings.language,
@@ -146,35 +148,102 @@ public enum TranscriptionPipeline {
                 speakerDetection: hasSpeakers,
                 segments: segments
             )
-
-            if settings.polish {
-                switch Polisher.availability(for: settings.language, detectedLanguage: result.detectedLanguage) {
-                case .available:
-                    transcript.polished = try await Polisher.polish(transcript) { event in
-                        switch event {
-                        case .status(let text): onEvent(.stage(.transcription, text))
-                        case .progress(let value): onEvent(.progress(.transcription, value))
-                        case .segments: break
-                        }
-                    }
-                case .unavailable(let reason):
-                    onEvent(.notice("略過 AI 潤飾：\(reason)"))
-                }
-            }
-
-            // 用內容摘要當資料夾與檔名，錄音檔名常常看不出是哪一場；原檔名仍記在 JSON 的 sourceFileName。
-            onEvent(.stage(.transcription, "用內容命名"))
-            let naming = await Titler.outputName(for: transcript, fallback: input.deletingPathExtension().lastPathComponent)
-            if let notice = naming.notice { onEvent(.notice(notice)) }
-            let folder = uniqueFolder(in: settings.outputDirectory, baseName: naming.name, date: started)
-
-            transcript.processingSeconds = Date().timeIntervalSince(started)
-            let files = try Exporter.write(transcript, baseName: naming.name, to: folder)
-            onEvent(.transcriptReady(transcript))
-            return PipelineResult(outputFolder: folder, files: files, transcript: transcript)
+            // 轉完、還沒存原稿前按了停止，照舊不存檔。
+            try Task.checkCancellation()
+            return try await saveThenRefine(
+                transcript,
+                originalName: input.deletingPathExtension().lastPathComponent,
+                outputDirectory: settings.outputDirectory,
+                started: started,
+                polish: settings.polish ? { try await polish($0, onEvent: onEvent) } : nil,
+                name: { await Titler.outputName(for: $0, fallback: $1) },
+                onEvent: onEvent
+            )
         } catch {
             diarization?.cancel()
             throw error
+        }
+    }
+
+    /// 先用原錄音檔名把原稿存好，再潤飾、用內容命名，最後換成正式的資料夾。
+    /// 潤飾可能要好幾分鐘；期間按停止、出錯或 App 被關掉，轉好的原稿都還在。
+    static func saveThenRefine(
+        _ original: Transcript,
+        originalName: String,
+        outputDirectory: URL,
+        started: Date,
+        polish: ((Transcript) async throws -> [PolishedParagraph]?)?,
+        name: (Transcript, String) async -> (name: String, notice: String?),
+        onEvent: @Sendable (PipelineEvent) -> Void
+    ) async throws -> PipelineResult {
+        var transcript = original
+        transcript.processingSeconds = Date().timeIntervalSince(started)
+        let originalFolder = uniqueFolder(in: outputDirectory, baseName: originalName, date: started)
+        let originalFiles = try Exporter.write(transcript, baseName: originalName, to: originalFolder)
+        onEvent(.originalSaved(transcript))
+
+        if let polish {
+            do {
+                transcript.polished = try await polish(transcript)
+            } catch {
+                onEvent(.notice(Task.isCancelled || error is CancellationError
+                    ? "已停止 AI 潤飾，原稿已存檔"
+                    : "AI 潤飾失敗，原稿已存檔：\(error.localizedDescription)"))
+            }
+        }
+
+        // 用內容摘要當資料夾與檔名，錄音檔名常常看不出是哪一場；原檔名仍記在 JSON 的 sourceFileName。
+        var finalName = originalName
+        if !Task.isCancelled {
+            onEvent(.stage(.transcription, "用內容命名"))
+            let naming = await name(transcript, originalName)
+            // 命名途中按停止時沿用原檔名，不必再提示原因。
+            if !Task.isCancelled {
+                finalName = naming.name
+                if let notice = naming.notice { onEvent(.notice(notice)) }
+            }
+        }
+
+        transcript.processingSeconds = Date().timeIntervalSince(started)
+        let folder = finalName == originalName
+            ? originalFolder
+            : uniqueFolder(in: outputDirectory, baseName: finalName, date: started)
+        var result = PipelineResult(outputFolder: originalFolder, files: originalFiles, transcript: transcript)
+        do {
+            result.files = try Exporter.write(transcript, baseName: finalName, to: folder)
+            result.outputFolder = folder
+            if folder != originalFolder { removeOriginal(originalFiles, in: originalFolder) }
+        } catch {
+            onEvent(.notice("完整版存檔失敗，已保留原稿：\(error.localizedDescription)"))
+        }
+        onEvent(.transcriptReady(transcript))
+        return result
+    }
+
+    /// 只刪自己寫的檔案；使用者在這段期間放了別的東西進去，資料夾就留著。
+    private static func removeOriginal(_ files: [URL], in folder: URL) {
+        files.forEach { try? FileManager.default.removeItem(at: $0) }
+        let rest = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? ["?"]
+        if rest.allSatisfy({ $0 == ".DS_Store" }) { try? FileManager.default.removeItem(at: folder) }
+    }
+
+    /// 潤飾不能用時提示原因並回傳 nil。
+    private static func polish(
+        _ transcript: Transcript,
+        onEvent: @escaping @Sendable (PipelineEvent) -> Void
+    ) async throws -> [PolishedParagraph]? {
+        switch Polisher.availability(for: transcript.language, detectedLanguage: transcript.detectedLanguage) {
+        case .available:
+            return try await Polisher.polish(transcript) { event in
+                switch event {
+                case .status(let text): onEvent(.stage(.transcription, text))
+                case .progress(let value): onEvent(.progress(.transcription, value))
+                case .segments: break
+                }
+            }
+        case .unavailable(let reason):
+            onEvent(.notice("略過 AI 潤飾：\(reason)"))
+            return nil
         }
     }
 

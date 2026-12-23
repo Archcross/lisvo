@@ -7,6 +7,7 @@ import TranscriberCore
 //       [--speakers auto|N|off] [--polish] [--out 資料夾]
 //       transcriber-cli <音檔> --live [--speed 倍速] [--lang …] [--bilingual]   模擬即時字幕：照時間一段一段送進辨識器
 //       （--bilingual：同時跑英文辨識器，中英夾雜用）
+//       （--draft 資料夾：和 App 一樣邊說邊寫草稿，中途強制結束可以測試救回）
 //       transcriber-cli <逐字稿.json> --recheck forms|polish|freeform   對已轉好的逐字稿重跑中文校正（見 Recheck.swift）
 
 struct Options {
@@ -20,6 +21,7 @@ struct Options {
     var live = false
     var speed = 1.0
     var bilingual = false
+    var draftDirectory: URL?
     var recheck: String?
 }
 
@@ -64,6 +66,8 @@ func parse() -> Options {
             options.live = true
         case "--bilingual":
             options.bilingual = true
+        case "--draft":
+            options.draftDirectory = URL(fileURLWithPath: value(), isDirectory: true)
         case "--recheck":
             options.recheck = value()
         case "--speed":
@@ -87,6 +91,9 @@ func runLive() async throws {
     @Sendable func stamp() -> String { String(format: "%6.2fs", Date().timeIntervalSince(started)) }
     let fed = Atomic(0.0)
 
+    let draft = try options.draftDirectory.map {
+        DraftBox(try LiveDraft(in: $0, startedAt: started, language: options.language, source: "測試音檔", translation: nil))
+    }
     let live = try await LiveTranscriber.start(
         language: options.language,
         withEnglish: options.bilingual,
@@ -94,8 +101,10 @@ func runLive() async throws {
         onEvent: { event in
             switch event {
             case .volatile(let text):
+                draft?.use { try $0.updateVolatile(text) }
                 if !text.isEmpty { print("\(stamp()) 暫定（已送 \(String(format: "%.1f", fed.value)) 秒）：\(text)") }
             case .finalized(let segment):
+                draft?.use { try $0.append(segment) }
                 print("\(stamp()) 定案 [\(Exporter.clock(segment.start))-\(Exporter.clock(segment.end))]（已送 \(String(format: "%.1f", fed.value)) 秒）：\(segment.text)")
             }
         }
@@ -108,7 +117,20 @@ func runLive() async throws {
         try await Task.sleep(for: .seconds(Double(buffer.frameLength) / format.sampleRate / options.speed))
     }
     let segments = await live.finish()
+    draft?.use { $0.discard() }
     print("\(stamp()) 結束，共 \(segments.count) 句")
+}
+
+/// 讓辨識回呼可以寫草稿：LiveDraft 不能跨執行緒同時用，這裡上鎖依序寫。
+final class DraftBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private let draft: LiveDraft
+    init(_ draft: LiveDraft) { self.draft = draft }
+    func use(_ body: (LiveDraft) throws -> Void) {
+        lock.withLock {
+            do { try body(draft) } catch { print("草稿寫入失敗：\(error.localizedDescription)") }
+        }
+    }
 }
 
 /// 給回呼讀寫的簡單計數器（只在這個測試工具用）。
@@ -164,6 +186,8 @@ do {
             for segment in segments {
                 print("\(elapsed())   即時 \(Exporter.clock(segment.start)) \(segment.text)")
             }
+        case .originalSaved:
+            print("\(elapsed()) 原稿已存檔")
         case .transcriptReady(let transcript):
             print("\(elapsed()) [\(transcript.engine.displayName)] 完成，處理 \(String(format: "%.1f", transcript.processingSeconds)) 秒，音檔 \(String(format: "%.1f", transcript.audioDuration)) 秒")
             for segment in transcript.segments {

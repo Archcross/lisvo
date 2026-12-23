@@ -132,6 +132,12 @@ final class AppModel {
     private var liveEvents: AsyncStream<LiveEvent>.Continuation?
     private var liveConsumer: Task<Void, Never>?
     private var liveStartedAt: Date?
+    /// 這場字幕的草稿，邊說邊寫；逐字稿存好才刪。
+    private var liveDraft: LiveDraft?
+    /// 字幕已停止，正在命名與存檔。
+    private(set) var isSavingLive = false
+    /// 檔案轉錄的原稿已經存檔，正在潤飾或命名。
+    private(set) var isOriginalSaved = false
     private var liveLanguage: TranscriptionLanguage = .zhTW
     private let subtitleWindow = SubtitleWindowController()
 
@@ -223,6 +229,7 @@ final class AppModel {
         autoCheckUpdates = defaults.object(forKey: Keys.autoCheckUpdates) as? Bool ?? true
         inbox = Self.prepareInbox()
         if mode == .fast, language == .auto { language = .zhTW }
+        Task { await recoverDrafts() }
         startWatchingInbox()
         if autoCheckUpdates {
             updateCheckTask = Task { [weak self] in
@@ -349,6 +356,7 @@ final class AppModel {
         )
 
         phase = .running
+        isOriginalSaved = false
         segments = []
         isFinalized = false
         playingSegmentID = nil
@@ -468,6 +476,7 @@ final class AppModel {
             liveCapture = capture
             liveStartedAt = Date()
             stageText = "即時字幕中"
+            startDraft()
             await prepareLiveTranslation()
             subtitleWindow.show(model: self, translating: isTranslatingLive)
         } catch {
@@ -500,6 +509,11 @@ final class AppModel {
         await translationWorker?.value
         let translated = translationWorker != nil ? translationCache : nil
         let translationTarget = liveTranslationTarget
+        // 先接手草稿：命名期間可能又開始下一場字幕。
+        let draft = liveDraft
+        liveDraft = nil
+        isSavingLive = true
+        defer { isSavingLive = false }
         resetLiveTranslation()
         subtitleWindow.hide()
         liveVolatile = ""
@@ -508,38 +522,142 @@ final class AppModel {
         isLive = false
 
         guard !finalSegments.isEmpty else {
+            draft?.discard()
             stageText = "已停止（沒有辨識到文字）"
             return
         }
         let duration = Date().timeIntervalSince(liveStartedAt ?? Date())
+        stageText = "用內容命名"
+        do {
+            let folder = try await saveLive(
+                segments: finalSegments,
+                source: liveAudioInUse.label,
+                language: liveLanguage,
+                duration: duration,
+                startedAt: liveStartedAt ?? Date(),
+                translations: translated,
+                target: translationTarget
+            )
+            draft?.discard()
+            phase = .finished(folder)
+            stageText = "已存檔"
+        } catch {
+            phase = .failed("即時字幕存檔失敗，下次打開 Lisvo 會再存一次：\(error.localizedDescription)")
+        }
+    }
+
+    /// 用內容命名，存成和檔案轉錄相同格式的逐字稿。停止字幕與救回草稿共用。
+    private func saveLive(
+        segments: [TranscriptSegment],
+        source: String,
+        language: TranscriptionLanguage,
+        duration: Double,
+        startedAt: Date,
+        translations: [String: String]?,
+        target: TranslationTarget
+    ) async throws -> URL {
         let transcript = Transcript(
-            sourceFileName: liveAudioInUse.label,
+            sourceFileName: source,
             engine: .fast,
-            language: liveLanguage,
+            language: language,
             detectedLanguage: nil,
             audioDuration: duration,
             processingSeconds: duration,
             speakerDetection: false,
-            segments: finalSegments
+            segments: segments
         )
-        stageText = "用內容命名"
         let naming = await Titler.outputName(for: transcript, fallback: "即時字幕")
         let folder = TranscriptionPipeline.uniqueFolder(
             in: outputDirectory,
             baseName: naming.name,
-            date: liveStartedAt ?? Date()
+            date: startedAt
         )
-        do {
-            _ = try Exporter.write(transcript, baseName: naming.name, to: folder)
-            if let translated {
-                let text = LiveTranslationExport.text(segments: finalSegments, cache: translated, target: translationTarget)
-                try text.write(to: folder.appendingPathComponent("\(naming.name)_翻譯.txt"), atomically: true, encoding: .utf8)
-            }
-            phase = .finished(folder)
-            stageText = "已存檔"
-        } catch {
-            phase = .failed("即時字幕存檔失敗：\(error.localizedDescription)")
+        _ = try Exporter.write(transcript, baseName: naming.name, to: folder)
+        if let translations {
+            let text = LiveTranslationExport.text(segments: segments, cache: translations, target: target)
+            try text.write(to: folder.appendingPathComponent("\(naming.name)_翻譯.txt"), atomically: true, encoding: .utf8)
         }
+        return folder
+    }
+
+    // MARK: - 字幕草稿
+
+    private func startDraft() {
+        do {
+            liveDraft = try LiveDraft(
+                startedAt: liveStartedAt ?? Date(),
+                language: liveLanguage,
+                source: liveAudioInUse.label,
+                translation: liveTranslation == .off ? nil : liveTranslation
+            )
+        } catch {
+            draftFailed(error)
+        }
+    }
+
+    /// 草稿寫不進去時字幕照常進行，只提示一次。
+    private func writeDraft(_ write: (LiveDraft) throws -> Void) {
+        guard let liveDraft else { return }
+        do {
+            try write(liveDraft)
+        } catch {
+            // 已寫進去的部分留著，仍然可以救回。
+            draftFailed(error)
+        }
+    }
+
+    private func draftFailed(_ error: Error) {
+        let text = "字幕草稿無法寫入，請記得按「停止字幕」存檔：\(error.localizedDescription)"
+        if !notices.contains(text) { notices.append(text) }
+    }
+
+    /// 上次字幕沒有正常結束（當機、強制結束）時，把草稿存成逐字稿。
+    private func recoverDrafts() async {
+        for draft in LiveDraft.recoverable() {
+            do {
+                let folder = try await saveLive(
+                    segments: draft.segments,
+                    source: draft.source,
+                    language: draft.language,
+                    duration: draft.segments.last?.end ?? 0,
+                    startedAt: draft.startedAt,
+                    translations: draft.translation == nil ? nil : draft.translations,
+                    target: draft.translation ?? .off
+                )
+                draft.discard()
+                notices.append("上次的即時字幕沒有正常結束，已救回並存檔")
+                // 使用者已經開始做別的事，就不換掉畫面。
+                guard inputURL == nil, !isRunning, !isLive, !isSavingLive else { continue }
+                segments = draft.segments
+                isFinalized = true
+                phase = .finished(folder)
+                stageText = "已救回"
+            } catch {
+                notices.append("上次的即時字幕救回失敗，下次打開會再試：\(error.localizedDescription)")
+            }
+        }
+    }
+
+    // MARK: - 結束 App
+
+    /// 結束 App 會中斷的工作；沒有就可以直接結束。
+    enum QuitBlocker {
+        case live
+        case transcribing(originalSaved: Bool)
+    }
+
+    var quitBlocker: QuitBlocker? {
+        if isLive || isSavingLive { return .live }
+        return isRunning ? .transcribing(originalSaved: isOriginalSaved) : nil
+    }
+
+    /// 停止字幕並等到存檔完成。
+    func finishLiveBeforeQuit() async {
+        // 剛按開始、還在準備時，等它準備好才能停。
+        while isStartingLive { try? await Task.sleep(for: .milliseconds(100)) }
+        await stopLive()
+        // 使用者先按過停止、正在收尾時，上面會直接返回，在這裡等它存完。
+        while isLive || isSavingLive { try? await Task.sleep(for: .milliseconds(100)) }
     }
 
     private func handleLive(_ event: LiveEvent) {
@@ -547,6 +665,7 @@ final class AppModel {
         switch event {
         case .volatile(let text):
             liveVolatile = text
+            writeDraft { try $0.updateVolatile(text) }
             // 暫定文字遇到逗號或句號的段落就先翻，不等定案（定案約 15 秒一次，等它譯文會落後太多）。
             let (pieces, remainder) = SentenceSplitter.split(text, at: .clause)
             requestTranslation(of: pieces)
@@ -556,6 +675,7 @@ final class AppModel {
             // 這時 liveVolatile 還是這句定案前的暫定文字，記下字幕上正顯示的譯文。
             frozenTranslations[segment.id] = currentTranslation()
             segments.append(segment)
+            writeDraft { try $0.append(segment) }
             let kept = Set(segments.suffix(Self.subtitleHistory).map(\.id))
             frozenTranslations = frozenTranslations.filter { kept.contains($0.key) }
             liveUnfinished = ""
@@ -650,6 +770,7 @@ final class AppModel {
                     let translated = (try? await translators[mode.resolved(for: text)]?.translate(text)) ?? ""
                     guard let self else { return }
                     self.translationCache[text] = translated
+                    self.writeDraft { try $0.appendTranslation(of: text, translated) }
                 case .unfinished:
                     guard let source = self?.liveUnfinished, !source.isEmpty else {
                         self?.unfinishedInFlight = false
@@ -832,6 +953,11 @@ final class AppModel {
             guard !isFinalized else { return }
             segments.append(contentsOf: newSegments)
             segments.sort { $0.start < $1.start }
+        case .originalSaved(let transcript):
+            // 潤飾要一段時間，先讓使用者看到對好講者的完整原稿。
+            isOriginalSaved = true
+            segments = transcript.segments
+            isFinalized = true
         case .transcriptReady(let transcript):
             segments = transcript.segments
             isFinalized = true

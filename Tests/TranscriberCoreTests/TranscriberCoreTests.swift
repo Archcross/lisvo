@@ -215,6 +215,124 @@ import Testing
         let second = TranscriptionPipeline.uniqueFolder(in: base, baseName: "會議", date: date)
         #expect(second.lastPathComponent == first.lastPathComponent + " (2)")
     }
+
+    private struct PolishError: Error {}
+
+    private func refine(
+        in base: URL,
+        polish: ((Transcript) async throws -> [PolishedParagraph]?)?,
+        name: String
+    ) async throws -> PipelineResult {
+        try await TranscriptionPipeline.saveThenRefine(
+            Transcript(
+                sourceFileName: "錄音 3.m4a", engine: .fast, language: .zhTW, detectedLanguage: nil,
+                audioDuration: 2, processingSeconds: 0, speakerDetection: false,
+                segments: [TranscriptSegment(start: 0, end: 2, text: "今天開會")]
+            ),
+            originalName: "錄音 3", outputDirectory: base, started: Date(),
+            polish: polish, name: { _, _ in (name, nil) }, onEvent: { _ in }
+        )
+    }
+
+    private func temporaryBase() -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("pipeline-\(UUID().uuidString)")
+    }
+
+    @Test func originalIsOnDiskBeforePolishingAndReplacedByNamedFolder() async throws {
+        let base = temporaryBase()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let result = try await refine(in: base, polish: { transcript in
+            // 潤飾開始時原稿必須已經在磁碟上。
+            let folder = try #require(try FileManager.default.contentsOfDirectory(at: base, includingPropertiesForKeys: nil).first)
+            let text = try String(contentsOf: folder.appendingPathComponent("錄音 3.txt"), encoding: .utf8)
+            #expect(text.contains("今天開會"))
+            return [PolishedParagraph(start: 0, end: 2, speaker: nil, original: "今天開會", polished: "今天開會。", didPolish: true)]
+        }, name: "週會討論")
+        // 最後只留用內容命名的那一份。
+        #expect(try FileManager.default.contentsOfDirectory(atPath: base.path) == [result.outputFolder.lastPathComponent])
+        #expect(result.outputFolder.lastPathComponent.hasPrefix("週會討論 "))
+        #expect(result.files.contains { $0.lastPathComponent == "週會討論_潤飾.txt" })
+    }
+
+    @Test func keepsOriginalWhenPolishingFails() async throws {
+        let base = temporaryBase()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let result = try await refine(in: base, polish: { _ in throw PolishError() }, name: "錄音 3")
+        #expect(FileManager.default.fileExists(atPath: result.outputFolder.appendingPathComponent("錄音 3.txt").path))
+        #expect(result.transcript.polished == nil)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: base.path).count == 1)
+    }
+
+    @Test func stoppingDuringPolishingStillReturnsTheSavedOriginal() async throws {
+        let base = temporaryBase()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let job = Task {
+            try await refine(in: base, polish: { _ in
+                try await Task.sleep(for: .seconds(60))
+                return nil
+            }, name: "不該用到的名稱")
+        }
+        while ((try? FileManager.default.contentsOfDirectory(atPath: base.path)) ?? []).isEmpty {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        job.cancel()
+        let result = try await job.value
+        #expect(result.outputFolder.lastPathComponent.hasPrefix("錄音 3 "))
+        #expect(FileManager.default.fileExists(atPath: result.outputFolder.appendingPathComponent("錄音 3.json").path))
+    }
+}
+
+@Suite struct LiveDraftTests {
+    private let directory = FileManager.default.temporaryDirectory.appendingPathComponent("draft-\(UUID().uuidString)")
+
+    private func makeDraft(startedAt: Date = Date(), translation: TranslationTarget? = nil) throws -> LiveDraft {
+        try LiveDraft(in: directory, startedAt: startedAt, language: .zhTW, source: "麥克風", translation: translation)
+    }
+
+    @Test func skipsDraftInUseThenRecoversSegmentsAndPendingText() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let start = Date(timeIntervalSince1970: 1_793_000_000)
+        var draft: LiveDraft? = try makeDraft(startedAt: start, translation: .en)
+        try draft?.append(TranscriptSegment(start: 0, end: 5, text: "第一句"))
+        try draft?.appendTranslation(of: "第一句", "First")
+        try draft?.updateVolatile("還沒", now: start.addingTimeInterval(6))
+        try draft?.updateVolatile("間隔太短不寫", now: start.addingTimeInterval(7))
+        try draft?.updateVolatile("還沒定案", now: start.addingTimeInterval(9))
+        #expect(LiveDraft.recoverable(in: directory).isEmpty)
+
+        // 放掉草稿等於程式結束：系統解鎖。
+        draft = nil
+        let recovered = try #require(LiveDraft.recoverable(in: directory).first)
+        #expect(recovered.segments.map(\.text) == ["第一句", "還沒定案"])
+        #expect(recovered.segments.last?.start == 5)
+        #expect(recovered.segments.last?.end == 9)
+        #expect(recovered.startedAt == start)
+        #expect(recovered.translation == .en)
+        #expect(recovered.translations == ["第一句": "First"])
+        recovered.discard()
+        #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty)
+    }
+
+    @Test func finalizedTextReplacesPendingTextAndBrokenLastLineIsIgnored() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        var draft: LiveDraft? = try makeDraft()
+        try draft?.updateVolatile("暫定")
+        try draft?.append(TranscriptSegment(start: 0, end: 5, text: "定案"))
+        let url = try #require(draft?.url)
+        draft = nil
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data(#"{"segment":{"_0":{"te"#.utf8))
+        try handle.close()
+        #expect(LiveDraft.recoverable(in: directory).first?.segments.map(\.text) == ["定案"])
+    }
+
+    @Test func removesDraftWithoutText() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        _ = try makeDraft()
+        #expect(LiveDraft.recoverable(in: directory).isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty)
+    }
 }
 
 @Suite struct TitlerTests {

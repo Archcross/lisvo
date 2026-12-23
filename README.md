@@ -52,6 +52,10 @@ and shows live captions with translation, all on your Mac.
     所以中文結果裡沒有中文字的段落，換成英文辨識器同一段、信心夠高的句子；中文句子裡夾的英文單字（「這個 project 的 deadline」）維持中文辨識器的結果。
   - 整句英文講完約 1～2 秒後才換成正確的英文（要等英文辨識器那句定案），之前字幕上先是中文辨識器的版本。
   - 每段定案最多多等 1.5 秒，等英文辨識器跟上再合併，所以主視窗的定案句子比只聽中文晚一點出現；浮動字幕不受影響。
+- **不遺失稿子**
+  - 即時字幕邊說邊把草稿寫在本機。當機或被強制結束時，下次打開 Lisvo 會自動存成逐字稿，最多少掉最後約 2 秒的字；正常存檔後草稿就刪除。
+  - 檔案轉完先用原錄音檔名存一份原稿，再潤飾與命名，完成後換成正式的資料夾。潤飾途中按「停止」，會保留原稿。
+  - 字幕或轉錄還在進行時結束 App（包含關掉主視窗），會先詢問；字幕可以選「存檔並結束」。
 - **iPhone 收件**：iPhone 分享到 iCloud 雲碟「Lisvo/收件」的音檔，Lisvo 收到就自動轉錄，逐字稿存回 iCloud。
 
 ## 從 iPhone 傳音檔
@@ -155,7 +159,7 @@ scripts/make-icon.sh
 # 命令列測試：和 App 走同一套流程
 swift run transcriber-cli 音檔.m4a --mode accurate --lang zhTW --speakers auto --polish
 
-# 模擬即時字幕：照真實速度一段一段送進辨識器，印出暫定與定案文字和延遲（加 --bilingual 同時跑英文辨識器）
+# 模擬即時字幕：照真實速度一段一段送進辨識器，印出暫定與定案文字和延遲（加 --bilingual 同時跑英文辨識器；加 --draft 資料夾 會邊說邊寫草稿，中途強制結束可測試救回）
 swift run transcriber-cli 音檔.m4a --live --speed 1
 
 # 對已轉好的逐字稿 JSON 重跑中文校正，印出改了哪些字與花費時間（不改原檔）
@@ -167,6 +171,7 @@ swift run transcriber-cli 逐字稿.json --recheck polish     # AI 潤飾（同�
 
 - Whisper：`~/Library/Application Support/Lisvo/Models/Whisper`
 - 分講者：`~/Library/Application Support/Lisvo/Models/Diarization`
+- 即時字幕草稿（不是模型，存檔後就刪除）：`~/Library/Application Support/Lisvo/Drafts`
 - 快速模式與即時翻譯的語言包由系統管理
 
 簽署：鑰匙圈裡有名為「Lisvo Local Signing」的自簽程式碼簽署憑證時用它簽，否則用臨時簽署（ad-hoc）。

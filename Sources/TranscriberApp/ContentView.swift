@@ -42,7 +42,7 @@ struct ContentView: View {
 
     // MARK: - 上方：輸入、輸出、選項
 
-    /// 上方各列用同一種外觀（見 ControlRow）：更新橫幅（有新版時）、音檔、輸出、檔案轉錄、即時字幕。
+    /// 上方各列用同一種外觀（見 ControlRow）：更新橫幅（有新版時）、音檔與輸出、檔案轉錄、即時字幕、講者（轉完有分講者時）。
     private var controls: some View {
         @Bindable var model = model
         return VStack(spacing: RowMetrics.gap) {
@@ -54,16 +54,25 @@ struct ContentView: View {
                     onDismiss: model.dismissUpdateBanner
                 )
             }
+            pathsRow
+            transcribeRow
+            liveRow
+            if !model.speakers.isEmpty { SpeakerRow() }
+        }
+    }
+
+    /// 音檔和輸出位置放同一列，各佔一半。
+    private var pathsRow: some View {
+        HStack(spacing: RowMetrics.gap) {
             PathRow(
                 symbol: model.isLive ? model.liveAudioInUse.symbol : "waveform",
                 title: "音檔",
                 value: model.isLive ? "\(model.liveAudioInUse.label)（即時字幕）" : model.inputURL?.lastPathComponent,
-                placeholder: "拖曳音檔或影片到視窗，或點這裡選擇",
+                placeholder: "拖曳或點選音檔、影片",
                 highlighted: isDropTargeted,
                 action: model.chooseInput
             )
-            .disabled(model.isRunning)
-            // 手機傳來的音檔，逐字稿固定存到 iCloud；這時點這一列是打開 iCloud 資料夾，不是改設定。
+            // 手機傳來的音檔，逐字稿固定存到 iCloud；這時點這裡是打開 iCloud 資料夾，不是改設定。
             PathRow(
                 symbol: model.inputFromInbox ? "icloud" : "folder",
                 title: "輸出",
@@ -79,11 +88,8 @@ struct ContentView: View {
                     .help("在 Finder 打開輸出資料夾")
                 )
             )
-            .disabled(model.isRunning)
-            transcribeRow
-            liveRow
-            if !model.speakers.isEmpty { SpeakerRow() }
         }
+        .disabled(model.isRunning)
     }
 
     /// 檔案轉錄的設定。選單內容本身看得出意思（「中文（台灣）」「自動判斷人數」），不另加欄位名稱。
@@ -264,7 +270,7 @@ enum RowMetrics {
 }
 
 /// 主視窗上方每一列的共同外觀：淡底色圓角色塊（不加框線）、固定列高，
-/// 左邊是固定寬度的圖示和兩個字的標題，中間放內容，右邊放這一列的按鈕。四列的標題和按鈕因此上下對齊。
+/// 左邊是固定寬度的圖示和兩個字的標題，中間放內容，右邊放這一列的按鈕。各列的標題和按鈕因此上下對齊。
 struct ControlRow<Content: View, Trailing: View>: View {
     let symbol: String
     let title: String
@@ -332,7 +338,7 @@ struct RowActionButton: View {
     }
 }
 
-/// 一行「圖示 標題 內容」，整行可以點（選音檔、選輸出資料夾）。外觀同 ControlRow。
+/// 一塊「圖示 標題 內容」，整塊可以點（選音檔、選輸出資料夾）。外觀同 ControlRow。
 struct PathRow: View {
     let symbol: String
     let title: String
@@ -348,6 +354,7 @@ struct PathRow: View {
                 .foregroundStyle(value == nil ? .tertiary : .primary)
                 .lineLimit(1)
                 .truncationMode(.middle)
+                .help(value ?? placeholder)
         } trailing: {
             if let trailing { trailing }
         }

@@ -210,10 +210,14 @@ import Testing
         let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: base) }
         let date = Date(timeIntervalSince1970: 1_793_000_000)
-        let first = TranscriptionPipeline.uniqueFolder(in: base, baseName: "會議", date: date)
+        let first = TranscriptionPipeline.uniqueFolder(in: base, title: "會議", date: date)
         try FileManager.default.createDirectory(at: first, withIntermediateDirectories: true)
-        let second = TranscriptionPipeline.uniqueFolder(in: base, baseName: "會議", date: date)
+        let second = TranscriptionPipeline.uniqueFolder(in: base, title: "會議", date: date)
         #expect(second.lastPathComponent == first.lastPathComponent + " (2)")
+        #expect(first.lastPathComponent.wholeMatch(of: /\d{4}-\d{2}-\d{2} \d{4}-會議/) != nil)
+        // 錄音檔名很長時仍然存得進去：最長的檔名結尾加上去不超過 255 位元組。
+        let long = TranscriptionPipeline.uniqueFolder(in: base, title: String(repeating: "長", count: 85), date: date)
+        #expect("\(long.lastPathComponent) (99)_時間軸.txt".utf8.count <= 255)
     }
 
     private struct PolishError: Error {}
@@ -244,21 +248,21 @@ import Testing
         let result = try await refine(in: base, polish: { transcript in
             // 潤飾開始時原稿必須已經在磁碟上。
             let folder = try #require(try FileManager.default.contentsOfDirectory(at: base, includingPropertiesForKeys: nil).first)
-            let text = try String(contentsOf: folder.appendingPathComponent("錄音 3.txt"), encoding: .utf8)
+            let text = try String(contentsOf: folder.appendingPathComponent("\(folder.lastPathComponent).txt"), encoding: .utf8)
             #expect(text.contains("今天開會"))
             return [PolishedParagraph(start: 0, end: 2, speaker: nil, original: "今天開會", polished: "今天開會。", didPolish: true)]
         }, name: "週會討論")
         // 最後只留用內容命名的那一份。
         #expect(try FileManager.default.contentsOfDirectory(atPath: base.path) == [result.outputFolder.lastPathComponent])
-        #expect(result.outputFolder.lastPathComponent.hasPrefix("週會討論 "))
-        #expect(result.files.contains { $0.lastPathComponent == "週會討論_潤飾.txt" })
+        #expect(result.outputFolder.lastPathComponent.hasSuffix("-週會討論"))
+        #expect(result.files.contains { $0.lastPathComponent == "\(result.outputFolder.lastPathComponent)_潤飾.txt" })
     }
 
     @Test func keepsOriginalWhenPolishingFails() async throws {
         let base = temporaryBase()
         defer { try? FileManager.default.removeItem(at: base) }
         let result = try await refine(in: base, polish: { _ in throw PolishError() }, name: "錄音 3")
-        #expect(FileManager.default.fileExists(atPath: result.outputFolder.appendingPathComponent("錄音 3.txt").path))
+        #expect(FileManager.default.fileExists(atPath: result.outputFolder.appendingPathComponent("\(result.outputFolder.lastPathComponent).txt").path))
         #expect(result.transcript.polished == nil)
         #expect(try FileManager.default.contentsOfDirectory(atPath: base.path).count == 1)
     }
@@ -277,8 +281,8 @@ import Testing
         }
         job.cancel()
         let result = try await job.value
-        #expect(result.outputFolder.lastPathComponent.hasPrefix("錄音 3 "))
-        #expect(FileManager.default.fileExists(atPath: result.outputFolder.appendingPathComponent("錄音 3.json").path))
+        #expect(result.outputFolder.lastPathComponent.hasSuffix("-錄音 3"))
+        #expect(FileManager.default.fileExists(atPath: result.outputFolder.appendingPathComponent("\(result.outputFolder.lastPathComponent).json").path))
     }
 }
 

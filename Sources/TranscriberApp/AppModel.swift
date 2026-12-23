@@ -687,13 +687,13 @@ final class AppModel {
         let naming = await Titler.outputName(for: transcript, fallback: "即時字幕")
         let folder = TranscriptionPipeline.uniqueFolder(
             in: outputDirectory,
-            baseName: naming.name,
+            title: naming.name,
             date: startedAt
         )
-        _ = try Exporter.write(transcript, baseName: naming.name, to: folder)
+        _ = try Exporter.write(transcript, baseName: folder.lastPathComponent, to: folder)
         if let translations {
             let text = LiveTranslationExport.text(segments: segments, cache: translations, target: target)
-            try text.write(to: folder.appendingPathComponent("\(naming.name)_翻譯.txt"), atomically: true, encoding: .utf8)
+            try text.write(to: folder.appendingPathComponent("\(folder.lastPathComponent)_翻譯.txt"), atomically: true, encoding: .utf8)
         }
         return folder
     }

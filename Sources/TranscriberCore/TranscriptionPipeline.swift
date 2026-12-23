@@ -181,8 +181,8 @@ public enum TranscriptionPipeline {
     ) async throws -> PipelineResult {
         var transcript = original
         transcript.processingSeconds = Date().timeIntervalSince(started)
-        let originalFolder = uniqueFolder(in: outputDirectory, baseName: originalName, date: started)
-        let originalFiles = try Exporter.write(transcript, baseName: originalName, to: originalFolder)
+        let originalFolder = uniqueFolder(in: outputDirectory, title: originalName, date: started)
+        let originalFiles = try Exporter.write(transcript, baseName: originalFolder.lastPathComponent, to: originalFolder)
         onEvent(.originalSaved(transcript))
 
         if let polish {
@@ -210,12 +210,12 @@ public enum TranscriptionPipeline {
         transcript.processingSeconds = Date().timeIntervalSince(started)
         let folder = finalName == originalName
             ? originalFolder
-            : uniqueFolder(in: outputDirectory, baseName: finalName, date: started)
-        var result = PipelineResult(outputFolder: originalFolder, files: originalFiles, transcript: transcript, baseName: originalName)
+            : uniqueFolder(in: outputDirectory, title: finalName, date: started)
+        var result = PipelineResult(outputFolder: originalFolder, files: originalFiles, transcript: transcript, baseName: originalFolder.lastPathComponent)
         do {
-            result.files = try Exporter.write(transcript, baseName: finalName, to: folder)
+            result.files = try Exporter.write(transcript, baseName: folder.lastPathComponent, to: folder)
             result.outputFolder = folder
-            result.baseName = finalName
+            result.baseName = folder.lastPathComponent
             if folder != originalFolder { removeOriginal(originalFiles, in: originalFolder) }
         } catch {
             onEvent(.notice("完整版存檔失敗，已保留原稿：\(error.localizedDescription)"))
@@ -270,12 +270,16 @@ public enum TranscriptionPipeline {
         }
     }
 
-    /// 每次轉錄放進自己的資料夾：「名稱 2026-10-28 2130」，時間是開始轉錄（或開始即時字幕）的時間，同名時加序號。
-    public static func uniqueFolder(in directory: URL, baseName: String, date: Date) -> URL {
+    /// 每次轉錄放進自己的資料夾：「2026-10-28 2130-主旨」，時間是開始轉錄（或開始即時字幕）的時間，同名時加序號。
+    /// 日期在前，Finder 依名稱排序就是依時間排序。裡面的檔案用同一個名稱開頭，單獨搬走也看得出是哪一場。
+    public static func uniqueFolder(in directory: URL, title: String, date: Date) -> URL {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd HHmm"
-        let stem = "\(baseName) \(formatter.string(from: date))"
+        // 檔名上限 255 位元組：主旨太長就截短，留空間給日期、序號與「_時間軸.txt」這類結尾。
+        var title = title
+        while title.utf8.count > 200 { title.removeLast() }
+        let stem = "\(formatter.string(from: date))-\(title)"
         var candidate = directory.appendingPathComponent(stem, isDirectory: true)
         var index = 2
         while FileManager.default.fileExists(atPath: candidate.path) {

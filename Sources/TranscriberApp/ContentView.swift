@@ -16,8 +16,8 @@ struct ContentView: View {
             transcript
             statusBar
         }
-        // 轉錄那一列要放得下：標題、模式、語言、講者、潤飾、開始轉錄（約 680 點），再窄會擠壓換行。
-        .frame(minWidth: 720, minHeight: 560)
+        // 轉錄那一列要放得下：膠囊、模式、語言、講者、潤飾、開始轉錄（約 720 點），再窄會擠壓換行。
+        .frame(minWidth: 760, minHeight: 560)
         .background(Color(nsColor: .windowBackgroundColor))
         .dropDestination(for: URL.self) { urls, _ in
             guard let url = urls.first(where: SupportedMedia.isSupported) else { return false }
@@ -42,7 +42,7 @@ struct ContentView: View {
 
     // MARK: - 上方：輸入、輸出、選項
 
-    /// 上方各列用同一種外觀（見 ControlRow）：更新橫幅（有新版時）、音檔與輸出、檔案轉錄、即時字幕、講者（轉完有分講者時）。
+    /// 上方各列用同一種外觀（見 ControlRow）：更新橫幅（有新版時）、音檔與輸出、轉錄或字幕（用膠囊切換）、講者（轉完有分講者時）。
     private var controls: some View {
         @Bindable var model = model
         return VStack(spacing: RowMetrics.gap) {
@@ -55,30 +55,28 @@ struct ContentView: View {
                 )
             }
             pathsRow
-            transcribeRow
-            liveRow
+            taskRow
             if !model.speakers.isEmpty { SpeakerRow() }
         }
     }
 
-    /// 音檔和輸出位置放同一列，各佔一半。
+    /// 音檔和輸出位置合成一條：左半是音檔，右半是輸出，中間用細線隔開。
     private var pathsRow: some View {
-        HStack(spacing: RowMetrics.gap) {
+        HStack(spacing: 0) {
             PathRow(
                 symbol: model.isLive ? model.liveAudioInUse.symbol : "waveform",
                 title: "音檔",
                 value: model.isLive ? "\(model.liveAudioInUse.label)（即時字幕）" : model.inputURL?.lastPathComponent,
                 placeholder: "拖曳或點選音檔、影片",
-                highlighted: isDropTargeted,
                 action: model.chooseInput
             )
+            Divider().frame(height: 18)
             // 手機傳來的音檔，逐字稿固定存到 iCloud；這時點這裡是打開 iCloud 資料夾，不是改設定。
             PathRow(
                 symbol: model.inputFromInbox ? "icloud" : "folder",
                 title: "輸出",
                 value: model.activeOutputDisplayPath,
                 placeholder: "",
-                highlighted: false,
                 action: model.inputFromInbox ? model.revealOutputDirectory : model.chooseOutputDirectory,
                 trailing: AnyView(
                     Button(action: model.revealOutputDirectory) {
@@ -89,13 +87,29 @@ struct ContentView: View {
                 )
             )
         }
+        .rowBackground(highlighted: isDropTargeted)
         .disabled(model.isRunning)
     }
 
+    /// 左邊的膠囊切換轉錄或字幕，右邊是選中那一組的設定和開始／停止按鈕。
+    private var taskRow: some View {
+        HStack(spacing: 12) {
+            TaskSwitch(selection: model.task, isLocked: model.isRunning || model.isLive) { model.chosenTask = $0 }
+            switch model.task {
+            case .transcribe: transcribeControls
+            case .live: liveControls
+            }
+        }
+        .padding(.leading, 6)
+        .padding(.trailing, 12)
+        .frame(height: RowMetrics.height)
+        .rowBackground()
+    }
+
     /// 檔案轉錄的設定。選單內容本身看得出意思（「中文（台灣）」「自動判斷人數」），不另加欄位名稱。
-    private var transcribeRow: some View {
+    private var transcribeControls: some View {
         @Bindable var model = model
-        return ControlRow(symbol: "doc.text", title: "轉錄") {
+        return TaskControls {
             Group {
                 Picker("模式", selection: $model.mode) {
                     ForEach(EngineKind.allCases) { Text($0.displayName).tag($0) }
@@ -136,11 +150,11 @@ struct ContentView: View {
         }
     }
 
-    /// 即時字幕自成一列：聽哪裡的聲音、什麼語言、要不要翻譯，跟上面的檔案轉錄設定分開。
+    /// 即時字幕的設定：聽哪裡的聲音、什麼語言、要不要翻譯。
     /// 兩個語言選單看不出哪個是哪個，前面加「聽」「譯成」。
-    private var liveRow: some View {
+    private var liveControls: some View {
         @Bindable var model = model
-        return ControlRow(symbol: "captions.bubble", title: "字幕") {
+        return TaskControls {
             Group {
                 Picker("來源", selection: $model.liveAudio) {
                     ForEach(LiveAudioSource.allCases) { Label($0.label, systemImage: $0.symbol).tag($0) }
@@ -186,6 +200,7 @@ struct ContentView: View {
             // 即時字幕時也算「進行中」：顯示等待提示、新句子出現時自動捲到底。
             isRunning: model.isRunning || model.isLive,
             hasInput: model.inputURL != nil || model.isLive,
+            task: model.task,
             activeID: model.activeSegmentID,
             onSelect: model.play
         )
@@ -274,7 +289,7 @@ enum RowMetrics {
 struct ControlRow<Content: View, Trailing: View>: View {
     let symbol: String
     let title: String
-    var highlighted = false
+    var showsBackground = true
     @ViewBuilder let content: Content
     @ViewBuilder let trailing: Trailing
 
@@ -292,16 +307,72 @@ struct ControlRow<Content: View, Trailing: View>: View {
         }
         .padding(.horizontal, 12)
         .frame(height: RowMetrics.height)
-        .background(
+        .rowBackground(visible: showsBackground)
+    }
+}
+
+extension View {
+    /// 一列的底色。拖曳檔案到視窗上時，音檔那一條改用強調色。
+    func rowBackground(visible: Bool = true, highlighted: Bool = false) -> some View {
+        background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(highlighted ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.05))
+                .fill(highlighted ? Color.accentColor.opacity(0.18) : Color.primary.opacity(visible ? 0.05 : 0))
         )
     }
 }
 
 extension ControlRow where Trailing == EmptyView {
-    init(symbol: String, title: String, highlighted: Bool = false, @ViewBuilder content: () -> Content) {
-        self.init(symbol: symbol, title: title, highlighted: highlighted, content: content, trailing: { EmptyView() })
+    init(symbol: String, title: String, @ViewBuilder content: () -> Content) {
+        self.init(symbol: symbol, title: title, content: content, trailing: { EmptyView() })
+    }
+}
+
+/// 轉錄／字幕的膠囊切換。進行中鎖住，避免切走後找不到停止鈕。
+struct TaskSwitch: View {
+    let selection: WorkTask
+    let isLocked: Bool
+    let onSelect: (WorkTask) -> Void
+    @Namespace private var namespace
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(WorkTask.allCases) { task in
+                let isSelected = task == selection
+                Button { withAnimation(.snappy(duration: 0.2)) { onSelect(task) } } label: {
+                    Text(task.label)
+                        .fontWeight(isSelected ? .semibold : .regular)
+                        .foregroundStyle(isSelected ? .primary : .secondary)
+                        .frame(width: 48, height: 24)
+                        .background {
+                            if isSelected {
+                                Capsule()
+                                    .fill(Color(nsColor: .controlBackgroundColor))
+                                    .shadow(color: .black.opacity(0.14), radius: 1.5, y: 0.5)
+                                    .matchedGeometryEffect(id: "選中", in: namespace)
+                            }
+                        }
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(isLocked && !isSelected)
+                .help(isLocked && !isSelected ? "先停止目前的工作才能切換" : task.help)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+        .padding(2)
+        .background(Capsule().fill(Color.primary.opacity(0.08)))
+    }
+}
+
+/// 膠囊右邊的內容：設定靠左，開始／停止按鈕靠右。
+struct TaskControls<Content: View, Trailing: View>: View {
+    @ViewBuilder let content: Content
+    @ViewBuilder let trailing: Trailing
+
+    var body: some View {
+        HStack(spacing: 10) { content }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        trailing
     }
 }
 
@@ -338,18 +409,17 @@ struct RowActionButton: View {
     }
 }
 
-/// 一塊「圖示 標題 內容」，整塊可以點（選音檔、選輸出資料夾）。外觀同 ControlRow。
+/// 「圖示 標題 內容」，整塊可以點（選音檔、選輸出資料夾）。排法同 ControlRow，底色由外層那一條畫。
 struct PathRow: View {
     let symbol: String
     let title: String
     let value: String?
     let placeholder: String
-    let highlighted: Bool
     let action: () -> Void
     var trailing: AnyView?
 
     var body: some View {
-        ControlRow(symbol: symbol, title: title, highlighted: highlighted) {
+        ControlRow(symbol: symbol, title: title, showsBackground: false) {
             Text(value ?? placeholder)
                 .foregroundStyle(value == nil ? .tertiary : .primary)
                 .lineLimit(1)
@@ -368,17 +438,25 @@ struct TranscriptList: View {
     let isFinal: Bool
     let isRunning: Bool
     let hasInput: Bool
+    let task: WorkTask
     /// 正在播放的那一句，標上底色。
     let activeID: UUID?
     let onSelect: (TranscriptSegment) -> Void
 
+    /// 還沒有逐字稿時，告訴使用者下一步。
+    private var hint: String {
+        if isRunning { return "辨識出來的文字會出現在這裡" }
+        if task == .live { return "按「開始字幕」" }
+        return hasInput ? "按「開始轉錄」" : "拖曳音檔到這裡"
+    }
+
     var body: some View {
         if segments.isEmpty {
             VStack(spacing: 8) {
-                Image(systemName: hasInput ? "text.alignleft" : "arrow.down.doc")
+                Image(systemName: task == .live ? "captions.bubble" : hasInput ? "text.alignleft" : "arrow.down.doc")
                     .font(.system(size: 28, weight: .light))
                     .foregroundStyle(.tertiary)
-                Text(isRunning ? "辨識出來的文字會出現在這裡" : (hasInput ? "按「開始轉錄」" : "拖曳音檔到這裡"))
+                Text(hint)
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -521,6 +599,33 @@ private struct UpdateBannerRow: View {
     }
 }
 
+/// 更新視窗裡的版本說明：標題、項目符號、粗體與連結都照樣式顯示，不露出 Markdown 記號。
+private struct ReleaseNotesText: View {
+    let lines: [ReleaseNotes.Line]
+
+    var body: some View {
+        if lines.isEmpty {
+            Text("詳情請見 GitHub 發佈頁面。")
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                    switch line.kind {
+                    case .heading:
+                        Text(line.text).font(.headline)
+                    case .bullet:
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text("•").foregroundStyle(.secondary)
+                            Text(line.text)
+                        }
+                    case .text:
+                        Text(line.text)
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// 檢查更新的結果彈窗（新版本詳情、已是最新、錯誤訊息）。
 private struct UpdateDialogView: View {
     let state: UpdateDialogState
@@ -580,7 +685,7 @@ private struct UpdateDialogView: View {
         }
 
         ScrollView {
-            Text(release.notes.isEmpty ? "詳情請見 GitHub 發佈頁面。" : release.notes)
+            ReleaseNotesText(lines: ReleaseNotes.lines(from: release.notes))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .textSelection(.enabled)
         }

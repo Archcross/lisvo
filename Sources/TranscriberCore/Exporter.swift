@@ -2,6 +2,16 @@ import Foundation
 
 /// 把逐字稿寫成各種檔案。格式對齊 aTrain 的輸出，另外加上 VTT 與潤飾版。
 public enum Exporter {
+    /// 給讀稿的人與 AI 的說明。純文字看不出語氣，AI 解讀時容易把玩笑或客套當真。
+    public static let notice = """
+        這是語音轉出的逐字稿，沒有保留語氣、表情和現場情況，也可能有錯字。
+        請不要只憑文字推斷說話者的態度或情緒。
+        遇到可能是玩笑、反話、客套或猶豫的句子，請就該時間軸聆聽原音檔確認。
+        """
+
+    /// 文字檔：說明放最前面，空一行再接內容。
+    public static func withNotice(_ text: String) -> String { notice + "\n\n" + text }
+
     public static func write(_ transcript: Transcript, baseName name: String, to folder: URL) throws -> [URL] {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         return try render(transcript, baseName: name).map { file in
@@ -29,18 +39,31 @@ public enum Exporter {
 
     private static func render(_ transcript: Transcript, baseName name: String) throws -> [(name: String, data: Data)] {
         var outputs: [(String, String)] = [
-            ("\(name).txt", plainText(transcript)),
-            ("\(name)_時間軸.txt", timestampedText(transcript)),
-            ("\(name)_maxqda.txt", maxqdaText(transcript)),
+            ("\(name).txt", withNotice(plainText(transcript))),
+            ("\(name)_時間軸.txt", withNotice(timestampedText(transcript))),
+            ("\(name)_maxqda.txt", withNotice(maxqdaText(transcript))),
+            // SRT 沒有註解語法，加說明會變成一句字幕，所以不加。
             ("\(name).srt", srt(transcript)),
             ("\(name).vtt", vtt(transcript)),
         ]
         if transcript.polished != nil {
-            outputs.append(("\(name)_潤飾.txt", polishedText(transcript)))
+            outputs.append(("\(name)_潤飾.txt", withNotice(polishedText(transcript))))
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        return try outputs.map { ($0.0, Data($0.1.utf8)) } + [("\(name).json", encoder.encode(transcript))]
+        return try outputs.map { ($0.0, Data($0.1.utf8)) } + [("\(name).json", encoder.encode(TranscriptFile(transcript: transcript)))]
+    }
+
+    /// JSON 檔的內容：逐字稿原有欄位，再加一欄 `notice`。
+    private struct TranscriptFile: Encodable {
+        enum CodingKeys: CodingKey { case notice }
+        let transcript: Transcript
+
+        func encode(to encoder: Encoder) throws {
+            try transcript.encode(to: encoder)
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(Exporter.notice, forKey: .notice)
+        }
     }
 
     // MARK: - 格式
@@ -97,7 +120,8 @@ public enum Exporter {
             let voice = transcript.speakerDetection ? "<v \(segment.speaker ?? "未知講者")>" : ""
             return "\(clock(segment.start, millisecondSeparator: ".")) --> \(clock(segment.end, millisecondSeparator: "."))\n\(voice)\(segment.text)\n"
         }
-        return "WEBVTT\n\n" + cues.joined(separator: "\n")
+        // NOTE 是 VTT 的註解，播放時不會顯示。
+        return "WEBVTT\n\nNOTE\n\(notice)\n\n" + cues.joined(separator: "\n")
     }
 
     static func polishedText(_ transcript: Transcript) -> String {

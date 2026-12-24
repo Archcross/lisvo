@@ -102,7 +102,7 @@ import Testing
 
     @Test func vttUsesVoiceTags() {
         let vtt = Exporter.vtt(transcript(speakers: true))
-        #expect(vtt.hasPrefix("WEBVTT\n\n00:00:00.000 --> 00:00:01.500\n<v 講者 1>大家好。\n"))
+        #expect(vtt.hasPrefix("WEBVTT\n\nNOTE\n\(Exporter.notice)\n\n00:00:00.000 --> 00:00:01.500\n<v 講者 1>大家好。\n"))
     }
 
     @Test func maxqdaPutsSpeakerOnOwnLine() {
@@ -120,6 +120,26 @@ import Testing
         ])
         let decoded = try JSONDecoder().decode(Transcript.self, from: Data(contentsOf: folder.appendingPathComponent("會議.json")))
         #expect(decoded.segments.count == 3)
+    }
+
+    @Test func everyFileCarriesTheNoticeExceptSRT() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var transcript = transcript(speakers: true)
+        transcript.polished = [PolishedParagraph(start: 0, end: 2, speaker: "講者 1", original: "大家好。", polished: "大家好。", didPolish: true)]
+        for url in try Exporter.write(transcript, baseName: "會議", to: folder) {
+            let text = try String(contentsOf: url, encoding: .utf8)
+            switch url.pathExtension {
+            case "txt": #expect(text.hasPrefix(Exporter.notice + "\n\n"))
+            case "vtt": #expect(text.contains("NOTE\n" + Exporter.notice + "\n\n"))
+            case "json":
+                let object = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
+                #expect(object?["notice"] as? String == Exporter.notice)
+            default: #expect(url.pathExtension == "srt" && !text.contains("語音轉出"))
+            }
+        }
+        // 說明裡有空行或箭頭會弄壞 VTT 的註解。
+        #expect(!Exporter.notice.contains("\n\n") && !Exporter.notice.contains("-->"))
     }
 }
 
@@ -1204,5 +1224,41 @@ import Testing
             let response = HTTPURLResponse(url: request.url ?? url, statusCode: statusCode, httpVersion: nil, headerFields: nil)!
             return (Data(body.utf8), response)
         }
+    }
+}
+
+@Suite struct ReleaseNotesTests {
+    private func plain(_ markdown: String) -> [String] {
+        ReleaseNotes.lines(from: markdown).map { String($0.text.characters) }
+    }
+
+    @Test func showsOnlyChangesWithoutMarkdownMarks() {
+        let markdown = """
+            ## 這一版的變更
+
+            - **設定更精簡**。放在同一列。
+            - 名稱例如 `2026-12-23 1405-主旨`。
+
+            請看 [0.1.3 的說明](https://example.com/a)。
+
+            ## 安裝或更新
+
+            ```bash
+            curl example
+            ```
+
+            SHA-256：`abc`
+            """
+        let lines = ReleaseNotes.lines(from: markdown)
+        #expect(lines.map(\.kind) == [.heading, .bullet, .bullet, .text])
+        #expect(plain(markdown) == ["這一版的變更", "設定更精簡。放在同一列。", "名稱例如 2026-12-23 1405-主旨。", "請看 0.1.3 的說明。"])
+        #expect(lines[3].text.runs.contains { $0.link?.absoluteString == "https://example.com/a" })
+    }
+
+    @Test func removesBoldMarksNextToChinesePunctuation() {
+        #expect(plain("- 改成**「主旨」**在後") == ["改成「主旨」在後"])
+        #expect(plain("> **安裝檔已移除。**") == ["安裝檔已移除。"])
+        #expect(plain("修正問題\r\n新增功能") == ["修正問題", "新增功能"])
+        #expect(plain("").isEmpty)
     }
 }

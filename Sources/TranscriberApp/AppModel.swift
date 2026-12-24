@@ -34,6 +34,15 @@ enum UpdateDialogState: Identifiable, Equatable {
     }
 }
 
+/// Lisvo 做的兩件事，同一時間只能進行一件。
+enum WorkTask: String, CaseIterable, Identifiable {
+    case transcribe, live
+
+    var id: Self { self }
+    var label: String { self == .transcribe ? "轉錄" : "字幕" }
+    var help: String { self == .transcribe ? "把音檔或影片轉成逐字稿" : "把電腦聲音或麥克風即時顯示成字幕" }
+}
+
 @MainActor
 @Observable
 final class AppModel {
@@ -197,6 +206,17 @@ final class AppModel {
 
     var isRunning: Bool { phase == .running }
 
+    /// 主視窗上方要顯示哪一組設定。進行中固定顯示正在做的那一組，停止鈕才不會被切走。
+    var task: WorkTask {
+        if isLive { return .live }
+        return isRunning ? .transcribe : chosenTask
+    }
+
+    /// 使用者選的那一組，下次打開沿用。
+    var chosenTask = WorkTask(rawValue: UserDefaults.standard.string(forKey: Keys.task) ?? "") ?? .transcribe {
+        didSet { UserDefaults.standard.set(chosenTask.rawValue, forKey: Keys.task) }
+    }
+
     var languageOptions: [TranscriptionLanguage] {
         mode == .accurate ? TranscriptionLanguage.allCases : TranscriptionLanguage.allCases.filter { $0 != .auto }
     }
@@ -204,6 +224,7 @@ final class AppModel {
     var canStart: Bool { inputURL != nil && !isRunning && !isLive }
 
     private enum Keys {
+        static let task = "task"
         static let output = "outputDirectory"
         static let mode = "mode"
         static let language = "language"
@@ -254,6 +275,7 @@ final class AppModel {
 
     func setInput(_ url: URL) {
         setInput(url, fromInbox: false)
+        if inputURL == url { chosenTask = .transcribe }
     }
 
     private func setInput(_ url: URL, fromInbox: Bool) {
@@ -546,6 +568,7 @@ final class AppModel {
     /// 只用 Mac 內建辨識（Whisper 要一段一段處理，延遲太長），不分講者、不潤飾；語言用「聽」選的那一種。
     private func startLive() async {
         guard !isLive, !isStartingLive, !isRunning else { return }
+        chosenTask = .live
         isStartingLive = true
         isLive = true
         defer { isStartingLive = false }
@@ -693,7 +716,7 @@ final class AppModel {
         _ = try Exporter.write(transcript, baseName: folder.lastPathComponent, to: folder)
         if let translations {
             let text = LiveTranslationExport.text(segments: segments, cache: translations, target: target)
-            try text.write(to: folder.appendingPathComponent("\(folder.lastPathComponent)_翻譯.txt"), atomically: true, encoding: .utf8)
+            try Exporter.withNotice(text).write(to: folder.appendingPathComponent("\(folder.lastPathComponent)_翻譯.txt"), atomically: true, encoding: .utf8)
         }
         return folder
     }

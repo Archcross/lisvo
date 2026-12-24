@@ -282,6 +282,19 @@ final class AppModel {
         inputURL = url
         inputFromInbox = fromInbox
         playback.load(url)
+        resetResult()
+    }
+
+    /// 清掉畫面上的音檔與逐字稿，回到剛打開的樣子。已存的逐字稿和原始音檔都不動。
+    func clearInput() {
+        guard !isRunning, !isLive, !isSavingLive else { return }
+        inputURL = nil
+        inputFromInbox = false
+        playback.unload()
+        resetResult()
+    }
+
+    private func resetResult() {
         playingSegmentID = nil
         clearSpeakers()
         phase = .idle

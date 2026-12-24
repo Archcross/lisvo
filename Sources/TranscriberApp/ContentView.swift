@@ -93,7 +93,7 @@ struct ContentView: View {
         }
     }
 
-    /// 同一行：左邊是音檔（點一下換檔）和講者（點一下改名），右邊是圖示按鈕，完成後才有打開逐字稿。
+    /// 同一行：左邊是音檔（點一下換檔、按叉號清除）和講者（點一下改名），右邊是圖示按鈕，完成後才有打開逐字稿。
     /// 還沒選檔案時不顯示，選檔在中間的空白處。輸出位置在「設定」裡改。
     private var infoRow: some View {
         HStack(spacing: RowMetrics.gap) {
@@ -110,6 +110,8 @@ struct ContentView: View {
                 }
                 .help("打開逐字稿資料夾")
             }
+            InfoIconButton(title: "清除", symbol: "xmark", help: "清除，重新開始（已存的逐字稿和音檔不會刪除）", action: model.clearInput)
+                .disabled(model.isRunning || model.isSavingLive)
             if model.speakers.isEmpty {
                 Spacer(minLength: 0)
             } else {
@@ -406,7 +408,7 @@ struct TranscriptList: View {
         }
     }
 
-    /// 還沒有逐字稿時的空白處，也是選音檔的地方：點一下開啟檔案，或直接拖進來。
+    /// 還沒有逐字稿時的空白處，也是選音檔的地方：還沒選檔案時，點一下開啟檔案，或直接拖進來。
     @ViewBuilder
     private var emptyState: some View {
         if isRunning {
@@ -422,16 +424,13 @@ struct TranscriptList: View {
                     .help("點一下選擇檔案")
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if hasInput {
+            // 已經有檔案就不能點，免得誤開選檔視窗；要換檔點檔名，或按叉號清除。
+            hint(symbol: "text.alignleft", "按「開始轉錄」")
         } else {
             Button(action: onChooseInput) {
-                Group {
-                    if hasInput {
-                        hint(symbol: "text.alignleft", "按「開始轉錄」", detail: "點一下可以換檔案")
-                    } else {
-                        hint(symbol: "arrow.down.doc", "把音檔或影片拖到這裡", detail: "或點一下選擇檔案")
-                    }
-                }
-                .contentShape(Rectangle())
+                hint(symbol: "arrow.down.doc", "把音檔或影片拖到這裡", detail: "或點一下選擇檔案")
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
         }

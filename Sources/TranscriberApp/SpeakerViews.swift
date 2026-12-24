@@ -1,30 +1,34 @@
 import SwiftUI
 import TranscriberCore
 
-/// 轉錄完成後的「講者」列：點講者改名，需要時驗證身分後認人。外觀同 ControlRow。
-struct SpeakerRow: View {
+/// 轉錄完成後的講者，一位一顆按鈕，點了改名；太多時左右捲動。
+struct SpeakerChips: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        ControlRow(symbol: "person.2", title: "講者") {
-            ScrollView(.horizontal) {
-                HStack(spacing: 6) {
-                    ForEach(Array(model.speakers.enumerated()), id: \.element) { index, speaker in
-                        SpeakerChip(speaker: speaker, color: SpeakerPalette.color(at: index))
-                    }
+        ScrollView(.horizontal) {
+            HStack(spacing: RowMetrics.gap) {
+                ForEach(Array(model.speakers.enumerated()), id: \.element) { index, speaker in
+                    SpeakerChip(speaker: speaker, color: SpeakerPalette.color(at: index))
                 }
             }
-            .scrollIndicators(.never)
-        } trailing: {
+        }
+        .scrollIndicators(.never)
+    }
+}
+
+/// 需要時驗證身分後認人，以及管理記住的聲音。
+struct SpeakerActions: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Group {
             if model.isIdentifying {
                 ProgressView().controlSize(.small)
             } else if model.canIdentify {
-                Button("辨認講者", systemImage: "touchid") { model.identifySpeakers() }
-                    .help("驗證身分後，和記住的聲音比對")
+                InfoIconButton(title: "辨認講者", symbol: "touchid", help: "辨認講者：驗證身分後，和記住的聲音比對") { model.identifySpeakers() }
             }
-            Button { model.isShowingVoices = true } label: { Image(systemName: "person.badge.key") }
-                .buttonStyle(.borderless)
-                .help("管理記住的聲音")
+            InfoIconButton(title: "記住的聲音", symbol: "person.badge.key", help: "管理記住的聲音") { model.isShowingVoices = true }
         }
     }
 }
@@ -44,11 +48,8 @@ private struct SpeakerChip: View {
                 Image(systemName: "pencil").foregroundStyle(.secondary).imageScale(.small)
             }
             .lineLimit(1)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-            .background(color.opacity(0.12), in: Capsule())
+            .frame(height: RowMetrics.contentHeight)
         }
-        .buttonStyle(.plain)
         .help("改名")
         .popover(isPresented: $isEditing, arrowEdge: .bottom) {
             SpeakerNameEditor(speaker: speaker, suggestion: suggestion) { isEditing = false }

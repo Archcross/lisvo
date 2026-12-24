@@ -10,15 +10,14 @@ struct ContentView: View {
 
     var body: some View {
         @Bindable var model = model
-        VStack(spacing: 0) {
-            controls
-                .padding(16)
-            transcript
-            statusBar
-        }
-        // 轉錄那一列要放得下：膠囊、模式、語言、講者、潤飾、開始轉錄（約 720 點），再窄會擠壓換行。
+        // 和 Safari 一樣：控制項是浮在上面的玻璃，逐字稿鋪滿整個視窗，從玻璃下面捲過去。
+        transcript
+            .safeAreaBar(edge: .top, spacing: 0) { floatingRows }
+            .safeAreaBar(edge: .bottom, spacing: 0) { statusBar }
+            .toolbar { toolbarContent }
+            .toolbar(removing: .title)
+        // 工具列要放得下全部項目，再窄系統會把開始按鈕收進「>>」。
         .frame(minWidth: 760, minHeight: 560)
-        .background(Color(nsColor: .windowBackgroundColor))
         .dropDestination(for: URL.self) { urls, _ in
             guard let url = urls.first(where: SupportedMedia.isSupported) else {
                 model.reportUnsupportedInput()
@@ -43,155 +42,191 @@ struct ContentView: View {
         }
     }
 
-    // MARK: - 上方：輸入、輸出、選項
+    // MARK: - 上方：工具列
 
-    /// 上方各列用同一種外觀（見 ControlRow）：更新橫幅（有新版時）、轉錄或字幕（用膠囊切換）、音檔（選好後才有）、講者（轉完有分講者時）。
-    private var controls: some View {
-        @Bindable var model = model
-        return VStack(spacing: RowMetrics.gap) {
-            if let release = model.availableUpdate {
-                UpdateBannerRow(
-                    release: release,
-                    onShowDetails: model.showAvailableUpdateDetails,
-                    onDownload: { model.openReleasePage(release.releaseURL) },
-                    onDismiss: model.dismissUpdateBanner
-                )
-            }
-            taskRow
-            fileRow
-            if !model.speakers.isEmpty { SpeakerRow() }
+    /// 用系統工具列，玻璃外觀由 macOS 畫，不自己加底色。
+    /// 一個功能一顆按鈕：中間用 ToolbarSpacer 隔開，否則系統會把相鄰的併成一條。
+    @ToolbarContentBuilder
+    private var toolbarContent: some ToolbarContent {
+        ToolbarItem(placement: .navigation) { taskSwitch }
+        ToolbarSpacer(.fixed, placement: .navigation)
+        switch model.task {
+        case .transcribe: transcribeControls
+        case .live: liveControls
         }
+        ToolbarSpacer(.flexible)
+        ToolbarItem(placement: .primaryAction) { actionButton }
     }
 
-    /// 正在處理的音檔，點一下可以換檔；完成後右邊出現打開逐字稿的按鈕。
-    /// 還沒選檔案時不顯示，選檔在中間的空白處。輸出位置在「設定」裡改。
+    /// 轉錄／字幕切換。進行中鎖住，避免切走後找不到停止鈕。
+    private var taskSwitch: some View {
+        let isLocked = isBusy
+        return Picker("工作", selection: Binding(get: { model.task }, set: { model.chosenTask = $0 })) {
+            ForEach(WorkTask.allCases) { Text($0.label).tag($0) }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .disabled(isLocked)
+        .help(isLocked ? "先停止目前的工作才能切換" : model.task.help)
+    }
+
+    /// 有內容才出現的玻璃條：更新橫幅（有新版時）、音檔與講者（同一行）。
     @ViewBuilder
-    private var fileRow: some View {
-        let input = model.task == .transcribe ? model.inputURL : nil
-        if input != nil || model.resultFolder != nil {
-            HStack(spacing: 0) {
-                if let input {
-                    FileRow(symbol: model.inputFromInbox ? "iphone" : "waveform", title: "音檔", value: input.lastPathComponent)
-                        .onTapGesture(perform: model.chooseInput)
-                        .help("點一下換檔案")
-                } else if let folder = model.resultFolder {
-                    // 即時字幕沒有音檔，存好後顯示逐字稿的名稱。
-                    FileRow(symbol: "checkmark.circle", title: "完成", value: folder.lastPathComponent)
-                }
-                if model.resultFolder != nil {
-                    Button(action: model.openResult) {
-                        Image(systemName: "arrow.up.forward.app")
+    private var floatingRows: some View {
+        let hasInfoRow = (model.task == .transcribe && model.inputURL != nil) || model.resultFolder != nil || !model.speakers.isEmpty
+        if model.availableUpdate != nil || hasInfoRow {
+            GlassEffectContainer(spacing: 0) {
+                VStack(spacing: RowMetrics.gap) {
+                    if let release = model.availableUpdate {
+                        UpdateBannerRow(
+                            release: release,
+                            onShowDetails: model.showAvailableUpdateDetails,
+                            onDownload: { model.openReleasePage(release.releaseURL) },
+                            onDismiss: model.dismissUpdateBanner
+                        )
                     }
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(Color.accentColor)
-                    .accessibilityLabel("打開逐字稿資料夾")
-                    .help("打開逐字稿資料夾")
-                    .padding(.trailing, 12)
+                    if hasInfoRow { infoRow }
                 }
             }
-            .rowBackground()
-            .disabled(model.isRunning)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
         }
     }
 
-    /// 左邊的膠囊切換轉錄或字幕，右邊是選中那一組的設定和開始／停止按鈕。
-    private var taskRow: some View {
-        HStack(spacing: 12) {
-            TaskSwitch(selection: model.task, isLocked: model.isRunning || model.isLive) { model.chosenTask = $0 }
-            switch model.task {
-            case .transcribe: transcribeControls
-            case .live: liveControls
+    /// 同一行：左邊是音檔（點一下換檔）和講者（點一下改名），右邊是圖示按鈕，完成後才有打開逐字稿。
+    /// 還沒選檔案時不顯示，選檔在中間的空白處。輸出位置在「設定」裡改。
+    private var infoRow: some View {
+        HStack(spacing: RowMetrics.gap) {
+            if model.task == .transcribe, let input = model.inputURL {
+                Button(action: model.chooseInput) {
+                    infoLabel(input.lastPathComponent, symbol: model.inputFromInbox ? "iphone" : "waveform")
+                }
+                .help("\(input.lastPathComponent)（點一下換檔案）")
+                .disabled(model.isRunning)
+            } else if let folder = model.resultFolder {
+                // 即時字幕沒有音檔，存好後顯示逐字稿的名稱。
+                Button(action: model.openResult) {
+                    infoLabel(folder.lastPathComponent, symbol: "checkmark.circle")
+                }
+                .help("打開逐字稿資料夾")
+            }
+            if model.speakers.isEmpty {
+                Spacer(minLength: 0)
+            } else {
+                SpeakerChips()
+                SpeakerActions()
+            }
+            if model.resultFolder != nil {
+                InfoIconButton(title: "打開逐字稿資料夾", symbol: "folder", action: model.openResult)
             }
         }
-        .padding(.leading, 6)
-        .padding(.trailing, 12)
-        .frame(height: RowMetrics.height)
-        .rowBackground()
+        .buttonStyle(.glass)
+        .controlSize(.large)
     }
+
+    /// 名稱太長時從中間省略，留位置給講者。
+    private func infoLabel(_ name: String, symbol: String) -> some View {
+        Label(name, systemImage: symbol)
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .frame(maxWidth: 220)
+            .fixedSize(horizontal: name.count < 16, vertical: true)
+            .frame(height: RowMetrics.contentHeight)
+    }
+
+    private var isBusy: Bool { model.isRunning || model.isLive }
 
     /// 檔案轉錄的設定。選單內容本身看得出意思（「中文（台灣）」「自動判斷人數」），不另加欄位名稱。
-    private var transcribeControls: some View {
+    @ToolbarContentBuilder
+    private var transcribeControls: some ToolbarContent {
         @Bindable var model = model
-        return TaskControls {
-            Group {
-                Picker("模式", selection: $model.mode) {
-                    ForEach(EngineKind.allCases) { Text($0.displayName).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-                .help("快速：Mac 內建辨識。精準：Whisper 模型。")
-
-                Picker("語言", selection: $model.language) {
-                    ForEach(model.languageOptions) { Text($0.displayName).tag($0) }
-                }
-                .labelsHidden()
-                .fixedSize()
-                .help("音檔裡說話的語言。精準模式可以自動偵測。")
-
-                Picker("講者", selection: $model.speakerChoice) {
-                    ForEach(SpeakerChoice.options, id: \.self) { Text(SpeakerChoice.label($0)).tag($0) }
-                }
-                .labelsHidden()
-                .fixedSize()
-
-                Toggle("AI 潤飾", isOn: $model.polish)
-                    .toggleStyle(.checkbox)
-                    .fixedSize()
-                    .help("用 Mac 內建 AI 修錯字、補標點、刪口頭禪。另存一份，原文不變。")
+        ToolbarItem(placement: .navigation) {
+            Picker("模式", selection: $model.mode) {
+                ForEach(EngineKind.allCases) { Text($0.displayName).tag($0) }
             }
-            .disabled(model.isRunning || model.isLive)
-        } trailing: {
-            if model.isRunning {
-                RowActionButton(title: "停止", isStop: true, action: model.stop)
-                    .keyboardShortcut(.cancelAction)
-            } else {
-                RowActionButton(title: "開始轉錄", isStop: false, action: model.start)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(!model.canStart)
+            .toolbarMenu(isDisabled: isBusy)
+            .help("快速：Mac 內建辨識。精準：Whisper 模型。")
+        }
+        ToolbarSpacer(.fixed, placement: .navigation)
+        ToolbarItem(placement: .navigation) {
+            Picker("語言", selection: $model.language) {
+                ForEach(model.languageOptions) { Text($0.displayName).tag($0) }
             }
+            .toolbarMenu(isDisabled: isBusy)
+            .help("音檔裡說話的語言。精準模式可以自動偵測。")
+        }
+        ToolbarSpacer(.fixed, placement: .navigation)
+        ToolbarItem(placement: .navigation) {
+            Picker("講者", selection: $model.speakerChoice) {
+                ForEach(SpeakerChoice.options, id: \.self) { Text(SpeakerChoice.label($0)).tag($0) }
+            }
+            .toolbarMenu(isDisabled: isBusy)
+            .help("音檔裡有幾個人說話")
+        }
+        ToolbarSpacer(.fixed, placement: .navigation)
+        ToolbarItem(placement: .navigation) {
+            Toggle("AI 潤飾", isOn: $model.polish)
+                .toggleStyle(.button)
+                .disabled(isBusy)
+                .help("用 Mac 內建 AI 修錯字、補標點、刪口頭禪。另存一份，原文不變。")
         }
     }
 
     /// 即時字幕的設定：聽哪裡的聲音、什麼語言、要不要翻譯。
     /// 兩個語言選單看不出哪個是哪個，前面加「聽」「譯成」。
-    private var liveControls: some View {
+    @ToolbarContentBuilder
+    private var liveControls: some ToolbarContent {
         @Bindable var model = model
-        return TaskControls {
-            Group {
-                Picker("來源", selection: $model.liveAudio) {
-                    ForEach(LiveAudioSource.allCases) { Label($0.label, systemImage: $0.symbol).tag($0) }
-                }
-                .labelsHidden()
-                .fixedSize()
-                .help("電腦聲音：網頁、影片、線上會議。麥克風：現場演講、面對面談話。")
-                FieldLabel("聽")
-                Picker("聽", selection: $model.liveSource) {
-                    ForEach(AppModel.liveSourceOptions) { Text($0.displayName).tag($0) }
-                }
-                .labelsHidden()
-                .fixedSize()
-                .help("說話的語言。Mac 內建即時辨識不能自動偵測，要先選。")
-                FieldLabel("譯成")
-                Picker("譯成", selection: $model.liveTranslation) {
-                    ForEach(model.liveTranslationOptions) { Text($0.label).tag($0) }
-                }
-                .labelsHidden()
-                .fixedSize()
-                .help("用 Mac 內建翻譯在本機翻譯；第一次用某組語言時會請你下載語言包。中英互譯（聽中文時才有）：同時聽中文和英文，中文翻成英文、英文翻成中文。")
+        ToolbarItem(placement: .navigation) {
+            Picker("來源", selection: $model.liveAudio) {
+                ForEach(LiveAudioSource.allCases) { Label($0.label, systemImage: $0.symbol).tag($0) }
             }
-            .disabled(model.isLive || model.isRunning)
-        } trailing: {
-            if model.isLive {
-                RowActionButton(title: "停止字幕", isStop: true, action: model.toggleLive)
-                    .keyboardShortcut(.cancelAction)
-                    .disabled(model.isStartingLive)
-            } else {
-                RowActionButton(title: "開始字幕", isStop: false, action: model.toggleLive)
-                    .disabled(model.isRunning)
-                    .help(model.liveAudio.help)
-            }
+            .toolbarMenu(isDisabled: isBusy)
+            .help("電腦聲音：網頁、影片、線上會議。麥克風：現場演講、面對面談話。")
         }
+        ToolbarSpacer(.fixed, placement: .navigation)
+        ToolbarItem(placement: .navigation) {
+            Picker("聽", selection: $model.liveSource) {
+                ForEach(AppModel.liveSourceOptions) { Text($0.displayName).tag($0) }
+            }
+            .toolbarMenu("聽", isDisabled: isBusy)
+            .help("說話的語言。Mac 內建即時辨識不能自動偵測，要先選。")
+        }
+        ToolbarSpacer(.fixed, placement: .navigation)
+        ToolbarItem(placement: .navigation) {
+            Picker("譯成", selection: $model.liveTranslation) {
+                ForEach(model.liveTranslationOptions) { Text($0.label).tag($0) }
+            }
+            .toolbarMenu("譯成", isDisabled: isBusy)
+            .help("用 Mac 內建翻譯在本機翻譯；第一次用某組語言時會請你下載語言包。中英互譯（聽中文時才有）：同時聽中文和英文，中文翻成英文、英文翻成中文。")
+        }
+    }
+
+    /// 開始或停止。停止鈕看的是正在做的事，不是目前選的分頁。
+    @ViewBuilder
+    private var actionButton: some View {
+        if model.isRunning {
+            Button(action: model.stop) { actionLabel("停止") }
+                .keyboardShortcut(.cancelAction)
+        } else if model.isLive {
+            Button(action: model.toggleLive) { actionLabel("停止字幕") }
+                .keyboardShortcut(.cancelAction)
+                .disabled(model.isStartingLive)
+        } else if model.task == .live {
+            Button(action: model.toggleLive) { actionLabel("開始字幕") }
+                .buttonStyle(.glassProminent)
+                .help(model.liveAudio.help)
+        } else {
+            Button(action: model.start) { actionLabel("開始轉錄") }
+                .buttonStyle(.glassProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(!model.canStart)
+        }
+    }
+
+    /// 開始和停止同寬，切換時按鈕不會變大變小。
+    private func actionLabel(_ title: String) -> some View {
+        Text(title).frame(minWidth: 56)
     }
 
     // MARK: - 中間：逐字稿
@@ -212,10 +247,10 @@ struct ContentView: View {
         // 檔案拖到視窗上時，中間整塊變色，表示放開就會收下。
         .overlay {
             if isDropTargeted, !model.isRunning, !model.isLive {
-                Color.accentColor.opacity(0.12).allowsHitTesting(false)
+                Color.accentColor.opacity(0.12).ignoresSafeArea().allowsHitTesting(false)
             }
         }
-        .background(Color(nsColor: .textBackgroundColor))
+        .background(Color(nsColor: .textBackgroundColor), ignoresSafeAreaEdges: .all)
     }
 
     // MARK: - 下方：狀態
@@ -284,151 +319,42 @@ struct ContentView: View {
     }
 }
 
-/// 上方各列共用的尺寸。
+/// 工具列下面各列共用的尺寸。
 enum RowMetrics {
-    /// 列與列之間的距離。
+    /// 列與列、按鈕與按鈕之間的距離。
     static let gap: CGFloat = 8
+    /// 更新橫幅的高度。
     static let height: CGFloat = 40
+    /// 音檔與講者那一行，按鈕裡內容的高度。圖示有高有扁，固定後每顆按鈕才會一樣高。
+    static let contentHeight: CGFloat = 16
 }
 
-/// 主視窗上方每一列的共同外觀：淡底色圓角色塊（不加框線）、固定列高，
-/// 左邊是固定寬度的圖示和兩個字的標題，中間放內容，右邊放這一列的按鈕。各列的標題和按鈕因此上下對齊。
-struct ControlRow<Content: View, Trailing: View>: View {
-    let symbol: String
+/// 音檔與講者那一行右邊的圖示按鈕：同寬同高，滑鼠移上去顯示說明。
+struct InfoIconButton: View {
     let title: String
-    var showsBackground = true
-    @ViewBuilder let content: Content
-    @ViewBuilder let trailing: Trailing
+    let symbol: String
+    var help: String?
+    let action: () -> Void
 
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: symbol)
-                .frame(width: 18)
-                .foregroundStyle(.secondary)
-            Text(title)
-                .foregroundStyle(.secondary)
-                .frame(width: 32, alignment: .leading)
-            HStack(spacing: 10) { content }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            trailing
+        Button(action: action) {
+            Image(systemName: symbol).frame(width: 20, height: RowMetrics.contentHeight)
         }
-        .padding(.horizontal, 12)
-        .frame(height: RowMetrics.height)
-        .rowBackground(visible: showsBackground)
+        .accessibilityLabel(title)
+        .help(help ?? title)
     }
 }
 
 extension View {
-    /// 一列的底色。
-    func rowBackground(visible: Bool = true) -> some View {
-        background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color.primary.opacity(visible ? 0.05 : 0))
-        )
-    }
-}
-
-extension ControlRow where Trailing == EmptyView {
-    init(symbol: String, title: String, showsBackground: Bool = true, @ViewBuilder content: () -> Content) {
-        self.init(symbol: symbol, title: title, showsBackground: showsBackground, content: content, trailing: { EmptyView() })
-    }
-}
-
-/// 轉錄／字幕的膠囊切換。進行中鎖住，避免切走後找不到停止鈕。
-struct TaskSwitch: View {
-    let selection: WorkTask
-    let isLocked: Bool
-    let onSelect: (WorkTask) -> Void
-    @Namespace private var namespace
-
-    var body: some View {
-        HStack(spacing: 0) {
-            ForEach(WorkTask.allCases) { task in
-                let isSelected = task == selection
-                Button { withAnimation(.snappy(duration: 0.2)) { onSelect(task) } } label: {
-                    Text(task.label)
-                        .fontWeight(isSelected ? .semibold : .regular)
-                        .foregroundStyle(isSelected ? .primary : .secondary)
-                        .frame(width: 48, height: 24)
-                        .background {
-                            if isSelected {
-                                Capsule()
-                                    .fill(Color(nsColor: .controlBackgroundColor))
-                                    .shadow(color: .black.opacity(0.14), radius: 1.5, y: 0.5)
-                                    .matchedGeometryEffect(id: "選中", in: namespace)
-                            }
-                        }
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .disabled(isLocked && !isSelected)
-                .help(isLocked && !isSelected ? "先停止目前的工作才能切換" : task.help)
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
-            }
+    /// 工具列裡的一顆選單按鈕：只留文字和箭頭，底由工具列的玻璃提供。選單看不出意思時，前面加欄位名稱。
+    func toolbarMenu(_ name: String? = nil, isDisabled: Bool) -> some View {
+        HStack(spacing: 2) {
+            if let name { Text(name).foregroundStyle(.secondary) }
+            labelsHidden().labelStyle(.titleAndIcon).pickerStyle(.menu).buttonStyle(.borderless)
         }
-        .padding(2)
-        .background(Capsule().fill(Color.primary.opacity(0.08)))
-    }
-}
-
-/// 膠囊右邊的內容：設定靠左，開始／停止按鈕靠右。
-struct TaskControls<Content: View, Trailing: View>: View {
-    @ViewBuilder let content: Content
-    @ViewBuilder let trailing: Trailing
-
-    var body: some View {
-        HStack(spacing: 10) { content }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        trailing
-    }
-}
-
-/// 列內選單前面的欄位名稱（例如「聽」「譯成」）。
-struct FieldLabel: View {
-    let text: String
-    init(_ text: String) { self.text = text }
-
-    var body: some View {
-        Text(text).foregroundStyle(.secondary)
-    }
-}
-
-/// 每一列右邊的開始／停止按鈕：同樣寬度、同樣樣式。開始用強調色，停止用一般按鈕。
-struct RowActionButton: View {
-    static var width: CGFloat { 72 }
-
-    let title: String
-    let isStop: Bool
-    let action: () -> Void
-
-    var body: some View {
-        if isStop {
-            Button(role: .cancel, action: action) { label }
-                .buttonStyle(.bordered)
-        } else {
-            Button(action: action) { label }
-                .buttonStyle(.borderedProminent)
-        }
-    }
-
-    private var label: some View {
-        Text(title).frame(minWidth: Self.width)
-    }
-}
-
-/// 「圖示 標題 檔名」，排法同 ControlRow，底色由外層那一條畫。
-struct FileRow: View {
-    let symbol: String
-    let title: String
-    let value: String
-
-    var body: some View {
-        ControlRow(symbol: symbol, title: title, showsBackground: false) {
-            Text(value)
-                .lineLimit(1)
-                .truncationMode(.middle)
-        }
-        .contentShape(Rectangle())
+        .fixedSize()
+        .padding(.horizontal, 8)
+        .disabled(isDisabled)
     }
 }
 
@@ -594,7 +520,7 @@ enum SpeakerPalette {
     }
 }
 
-/// 偵測到 GitHub 有新版時，在控制列最上方顯示的提示列，外觀與 ControlRow 一致。
+/// 偵測到 GitHub 有新版時，在工具列下面顯示的提示列。
 private struct UpdateBannerRow: View {
     let release: ReleaseInfo
     let onShowDetails: () -> Void
@@ -622,10 +548,7 @@ private struct UpdateBannerRow: View {
         }
         .padding(.horizontal, 12)
         .frame(height: RowMetrics.height)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color.accentColor.opacity(0.12))
-        )
+        .glassEffect(.regular, in: .capsule)
     }
 }
 

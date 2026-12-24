@@ -20,6 +20,9 @@ struct TranscriberApp: App {
         }
         .defaultSize(width: 760, height: 680)
         .commands {
+            CommandGroup(replacing: .appInfo) {
+                Button("關於聽字") { AboutPanel.show() }
+            }
             CommandGroup(after: .appInfo) {
                 Button("檢查更新…") { model.checkForUpdates(manual: true) }
                     .disabled(model.isCheckingUpdates)
@@ -32,6 +35,7 @@ struct TranscriberApp: App {
                 Button("打開音檔…") { model.chooseInput() }
                     .keyboardShortcut("o")
                     .disabled(model.isRunning)
+                Button("打開逐字稿資料夾") { model.revealOutputDirectory() }
                 Button("打開 iCloud 收件資料夾") { model.revealInbox() }
                     .disabled(model.inbox == nil)
                 Divider()
@@ -40,6 +44,31 @@ struct TranscriberApp: App {
                     .disabled(model.isRunning || model.isStartingLive)
             }
         }
+
+        Settings { SettingsView().environment(model) }
+    }
+}
+
+/// 「關於」視窗。系統的版權欄位只能放純文字，所以把版權那一行放到可以點的說明欄，連到產品頁。
+@MainActor
+enum AboutPanel {
+    /// 網站會依瀏覽器語言顯示中文或英文版。
+    static let productPage = URL(string: "https://archcross.com/tools/lisvo/")!
+
+    static func show() {
+        let copyright = Bundle.main.object(forInfoDictionaryKey: "NSHumanReadableCopyright") as? String ?? "ArchCross"
+        let centered = NSMutableParagraphStyle()
+        centered.alignment = .center
+        let credits = NSAttributedString(string: copyright, attributes: [
+            .link: productPage,
+            .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
+            .paragraphStyle: centered,
+        ])
+        NSApp.activate()
+        NSApp.orderFrontStandardAboutPanel(options: [
+            .credits: credits,
+            NSApplication.AboutPanelOptionKey(rawValue: "Copyright"): "",
+        ])
     }
 }
 

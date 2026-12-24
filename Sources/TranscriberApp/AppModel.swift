@@ -242,8 +242,7 @@ final class AppModel {
         if let path = defaults.string(forKey: Keys.output) {
             outputDirectory = URL(fileURLWithPath: path, isDirectory: true)
         } else {
-            outputDirectory = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-                .appendingPathComponent("逐字稿", isDirectory: true)
+            outputDirectory = Self.defaultOutputDirectory
         }
         // 舊版存過「比較」（both），讀不到對應的模式時退回快速。
         mode = defaults.string(forKey: Keys.mode).flatMap(EngineKind.init(rawValue:)) ?? .fast
@@ -294,7 +293,14 @@ final class AppModel {
         progress = nil
     }
 
+    /// 拖進來的檔案不是音檔或影片：告訴使用者，不要沒有反應。
+    func reportUnsupportedInput() {
+        guard !isRunning, !isLive else { return }
+        notices = ["這個檔案不是支援的音檔或影片。"]
+    }
+
     func chooseInput() {
+        guard !isRunning, !isLive else { return }
         let panel = NSOpenPanel()
         panel.allowedContentTypes = SupportedMedia.types
         panel.allowsMultipleSelection = false
@@ -320,24 +326,36 @@ final class AppModel {
         return outputDirectory
     }
 
-    /// 輸出列顯示用的路徑。iCloud 的實際路徑很長，改成 Finder 裡看到的名稱。
-    var activeOutputDisplayPath: String {
-        if inputFromInbox, inbox != nil { return "iCloud 雲碟/Lisvo/逐字稿" }
-        return (outputDirectory.path as NSString).abbreviatingWithTildeInPath
+    static let defaultOutputDirectory = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("逐字稿", isDirectory: true)
+
+    /// 設定視窗顯示用的路徑。
+    var outputDisplayPath: String { (outputDirectory.path as NSString).abbreviatingWithTildeInPath }
+
+    /// 輸出位置現在能不能寫入。主畫面看不到輸出位置，開始前先檢查，免得轉完才發現存不進去（例如外接硬碟沒接）。
+    private func canSave(to directory: URL) -> Bool {
+        let manager = FileManager.default
+        try? manager.createDirectory(at: directory, withIntermediateDirectories: true)
+        if manager.isWritableFile(atPath: directory.path) { return true }
+        let path = (directory.path as NSString).abbreviatingWithTildeInPath
+        phase = .failed("不能存到「\(path)」，請到「聽字 > 設定」換位置")
+        return false
     }
 
     func revealOutputDirectory() {
-        if inputFromInbox, let inbox {
-            NSWorkspace.shared.open(inbox.transcripts)
-            return
-        }
         try? FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
         NSWorkspace.shared.open(outputDirectory)
     }
 
-    func revealResult() {
-        guard case .finished(let folder) = phase else { return }
-        NSWorkspace.shared.activateFileViewerSelecting([folder])
+    /// 剛完成的逐字稿資料夾；還沒完成時是 nil。
+    var resultFolder: URL? {
+        guard case .finished(let folder) = phase else { return nil }
+        return folder
+    }
+
+    func openResult() {
+        guard let resultFolder else { return }
+        if !NSWorkspace.shared.open(resultFolder) { notices = ["找不到這份逐字稿，可能已經搬走或刪除。"] }
     }
 
     // MARK: - 播放
@@ -378,7 +396,7 @@ final class AppModel {
     // MARK: - 執行
 
     func start() {
-        guard let inputURL, !isRunning else { return }
+        guard let inputURL, !isRunning, canSave(to: activeOutputDirectory) else { return }
         let settings = JobSettings(
             engine: mode,
             language: language,
@@ -567,7 +585,7 @@ final class AppModel {
     /// 擷取電腦聲音或麥克風、即時辨識，字幕顯示在浮動視窗，定案的句子同時列在主視窗。
     /// 只用 Mac 內建辨識（Whisper 要一段一段處理，延遲太長），不分講者、不潤飾；語言用「聽」選的那一種。
     private func startLive() async {
-        guard !isLive, !isStartingLive, !isRunning else { return }
+        guard !isLive, !isStartingLive, !isRunning, canSave(to: outputDirectory) else { return }
         chosenTask = .live
         isStartingLive = true
         isLive = true

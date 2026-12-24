@@ -20,7 +20,10 @@ struct ContentView: View {
         .frame(minWidth: 760, minHeight: 560)
         .background(Color(nsColor: .windowBackgroundColor))
         .dropDestination(for: URL.self) { urls, _ in
-            guard let url = urls.first(where: SupportedMedia.isSupported) else { return false }
+            guard let url = urls.first(where: SupportedMedia.isSupported) else {
+                model.reportUnsupportedInput()
+                return false
+            }
             model.setInput(url)
             return true
         } isTargeted: { isDropTargeted = $0 }
@@ -42,7 +45,7 @@ struct ContentView: View {
 
     // MARK: - 上方：輸入、輸出、選項
 
-    /// 上方各列用同一種外觀（見 ControlRow）：更新橫幅（有新版時）、音檔與輸出、轉錄或字幕（用膠囊切換）、講者（轉完有分講者時）。
+    /// 上方各列用同一種外觀（見 ControlRow）：更新橫幅（有新版時）、轉錄或字幕（用膠囊切換）、音檔（選好後才有）、講者（轉完有分講者時）。
     private var controls: some View {
         @Bindable var model = model
         return VStack(spacing: RowMetrics.gap) {
@@ -54,41 +57,41 @@ struct ContentView: View {
                     onDismiss: model.dismissUpdateBanner
                 )
             }
-            pathsRow
             taskRow
+            fileRow
             if !model.speakers.isEmpty { SpeakerRow() }
         }
     }
 
-    /// 音檔和輸出位置合成一條：左半是音檔，右半是輸出，中間用細線隔開。
-    private var pathsRow: some View {
-        HStack(spacing: 0) {
-            PathRow(
-                symbol: model.isLive ? model.liveAudioInUse.symbol : "waveform",
-                title: "音檔",
-                value: model.isLive ? "\(model.liveAudioInUse.label)（即時字幕）" : model.inputURL?.lastPathComponent,
-                placeholder: "拖曳或點選音檔、影片",
-                action: model.chooseInput
-            )
-            Divider().frame(height: 18)
-            // 手機傳來的音檔，逐字稿固定存到 iCloud；這時點這裡是打開 iCloud 資料夾，不是改設定。
-            PathRow(
-                symbol: model.inputFromInbox ? "icloud" : "folder",
-                title: "輸出",
-                value: model.activeOutputDisplayPath,
-                placeholder: "",
-                action: model.inputFromInbox ? model.revealOutputDirectory : model.chooseOutputDirectory,
-                trailing: AnyView(
-                    Button(action: model.revealOutputDirectory) {
+    /// 正在處理的音檔，點一下可以換檔；完成後右邊出現打開逐字稿的按鈕。
+    /// 還沒選檔案時不顯示，選檔在中間的空白處。輸出位置在「設定」裡改。
+    @ViewBuilder
+    private var fileRow: some View {
+        let input = model.task == .transcribe ? model.inputURL : nil
+        if input != nil || model.resultFolder != nil {
+            HStack(spacing: 0) {
+                if let input {
+                    FileRow(symbol: model.inputFromInbox ? "iphone" : "waveform", title: "音檔", value: input.lastPathComponent)
+                        .onTapGesture(perform: model.chooseInput)
+                        .help("點一下換檔案")
+                } else if let folder = model.resultFolder {
+                    // 即時字幕沒有音檔，存好後顯示逐字稿的名稱。
+                    FileRow(symbol: "checkmark.circle", title: "完成", value: folder.lastPathComponent)
+                }
+                if model.resultFolder != nil {
+                    Button(action: model.openResult) {
                         Image(systemName: "arrow.up.forward.app")
                     }
                     .buttonStyle(.borderless)
-                    .help("在 Finder 打開輸出資料夾")
-                )
-            )
+                    .foregroundStyle(Color.accentColor)
+                    .accessibilityLabel("打開逐字稿資料夾")
+                    .help("打開逐字稿資料夾")
+                    .padding(.trailing, 12)
+                }
+            }
+            .rowBackground()
+            .disabled(model.isRunning)
         }
-        .rowBackground(highlighted: isDropTargeted)
-        .disabled(model.isRunning)
     }
 
     /// 左邊的膠囊切換轉錄或字幕，右邊是選中那一組的設定和開始／停止按鈕。
@@ -201,10 +204,17 @@ struct ContentView: View {
             isRunning: model.isRunning || model.isLive,
             hasInput: model.inputURL != nil || model.isLive,
             task: model.task,
+            onChooseInput: model.chooseInput,
             activeID: model.activeSegmentID,
             onSelect: model.play
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // 檔案拖到視窗上時，中間整塊變色，表示放開就會收下。
+        .overlay {
+            if isDropTargeted, !model.isRunning, !model.isLive {
+                Color.accentColor.opacity(0.12).allowsHitTesting(false)
+            }
+        }
         .background(Color(nsColor: .textBackgroundColor))
     }
 
@@ -249,9 +259,6 @@ struct ContentView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
-            if case .finished = model.phase {
-                Button("在 Finder 顯示", action: model.revealResult)
-            }
             if model.isCheckingUpdates {
                 HStack(spacing: 4) {
                     ProgressView()
@@ -312,18 +319,18 @@ struct ControlRow<Content: View, Trailing: View>: View {
 }
 
 extension View {
-    /// 一列的底色。拖曳檔案到視窗上時，音檔那一條改用強調色。
-    func rowBackground(visible: Bool = true, highlighted: Bool = false) -> some View {
+    /// 一列的底色。
+    func rowBackground(visible: Bool = true) -> some View {
         background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(highlighted ? Color.accentColor.opacity(0.18) : Color.primary.opacity(visible ? 0.05 : 0))
+                .fill(Color.primary.opacity(visible ? 0.05 : 0))
         )
     }
 }
 
 extension ControlRow where Trailing == EmptyView {
-    init(symbol: String, title: String, @ViewBuilder content: () -> Content) {
-        self.init(symbol: symbol, title: title, content: content, trailing: { EmptyView() })
+    init(symbol: String, title: String, showsBackground: Bool = true, @ViewBuilder content: () -> Content) {
+        self.init(symbol: symbol, title: title, showsBackground: showsBackground, content: content, trailing: { EmptyView() })
     }
 }
 
@@ -409,27 +416,19 @@ struct RowActionButton: View {
     }
 }
 
-/// 「圖示 標題 內容」，整塊可以點（選音檔、選輸出資料夾）。排法同 ControlRow，底色由外層那一條畫。
-struct PathRow: View {
+/// 「圖示 標題 檔名」，排法同 ControlRow，底色由外層那一條畫。
+struct FileRow: View {
     let symbol: String
     let title: String
-    let value: String?
-    let placeholder: String
-    let action: () -> Void
-    var trailing: AnyView?
+    let value: String
 
     var body: some View {
         ControlRow(symbol: symbol, title: title, showsBackground: false) {
-            Text(value ?? placeholder)
-                .foregroundStyle(value == nil ? .tertiary : .primary)
+            Text(value)
                 .lineLimit(1)
                 .truncationMode(.middle)
-                .help(value ?? placeholder)
-        } trailing: {
-            if let trailing { trailing }
         }
         .contentShape(Rectangle())
-        .onTapGesture(perform: action)
     }
 }
 
@@ -439,27 +438,14 @@ struct TranscriptList: View {
     let isRunning: Bool
     let hasInput: Bool
     let task: WorkTask
+    let onChooseInput: () -> Void
     /// 正在播放的那一句，標上底色。
     let activeID: UUID?
     let onSelect: (TranscriptSegment) -> Void
 
-    /// 還沒有逐字稿時，告訴使用者下一步。
-    private var hint: String {
-        if isRunning { return "辨識出來的文字會出現在這裡" }
-        if task == .live { return "按「開始字幕」" }
-        return hasInput ? "按「開始轉錄」" : "拖曳音檔到這裡"
-    }
-
     var body: some View {
         if segments.isEmpty {
-            VStack(spacing: 8) {
-                Image(systemName: task == .live ? "captions.bubble" : hasInput ? "text.alignleft" : "arrow.down.doc")
-                    .font(.system(size: 28, weight: .light))
-                    .foregroundStyle(.tertiary)
-                Text(hint)
-                    .foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            emptyState
         } else {
             let colors = SpeakerPalette.colors(for: segments)
             ScrollViewReader { proxy in
@@ -492,6 +478,50 @@ struct TranscriptList: View {
                 }
             }
         }
+    }
+
+    /// 還沒有逐字稿時的空白處，也是選音檔的地方：點一下開啟檔案，或直接拖進來。
+    @ViewBuilder
+    private var emptyState: some View {
+        if isRunning {
+            hint(symbol: "text.alignleft", "辨識出來的文字會出現在這裡")
+        } else if task == .live {
+            // 字幕模式只有小字能點，免得想看字幕卻誤開選檔視窗。
+            VStack(spacing: 8) {
+                hint(symbol: "captions.bubble", "按「開始字幕」").fixedSize()
+                Button("或拖入音檔、影片轉成逐字稿", action: onChooseInput)
+                    .buttonStyle(.plain)
+                    .font(.callout)
+                    .foregroundStyle(.tertiary)
+                    .help("點一下選擇檔案")
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            Button(action: onChooseInput) {
+                Group {
+                    if hasInput {
+                        hint(symbol: "text.alignleft", "按「開始轉錄」", detail: "點一下可以換檔案")
+                    } else {
+                        hint(symbol: "arrow.down.doc", "把音檔或影片拖到這裡", detail: "或點一下選擇檔案")
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func hint(symbol: String, _ title: String, detail: String? = nil) -> some View {
+        VStack(spacing: 8) {
+            Image(systemName: symbol)
+                .font(.system(size: 28, weight: .light))
+                .foregroundStyle(.tertiary)
+            Text(title).foregroundStyle(.secondary)
+            if let detail {
+                Text(detail).font(.callout).foregroundStyle(.tertiary)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 

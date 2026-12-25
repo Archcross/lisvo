@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// 把逐字稿寫成各種檔案。格式對齊 aTrain 的輸出，另外加上 VTT 與潤飾版。
@@ -13,26 +14,58 @@ public enum Exporter {
     public static func withNotice(_ text: String) -> String { notice + "\n\n" + text }
 
     public static func write(_ transcript: Transcript, baseName name: String, to folder: URL) throws -> [URL] {
+        try save(transcript, baseName: name, to: folder).map(\.url)
+    }
+
+    /// 每個檔案分別記下實際寫入內容的摘要。只留在記憶體，部分更新失敗時也能重試。
+    struct SavedFile: Sendable {
+        let url: URL
+        var digest: SHA256.Digest
+    }
+
+    static func save(_ transcript: Transcript, baseName name: String, to folder: URL) throws -> [SavedFile] {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         return try render(transcript, baseName: name).map { file in
             let url = folder.appendingPathComponent(file.name)
             try file.data.write(to: url, options: .atomic)
-            return url
+            return SavedFile(url: url, digest: SHA256.hash(data: file.data))
         }
     }
 
-    /// 講者改名後更新已經匯出的檔案。使用者自己改過或刪掉的檔案不動，回傳這些檔名。
+    /// 只有前後兩份逐字稿的呼叫端，沿用舊稿作為比對依據。
     public static func update(from old: Transcript, to new: Transcript, baseName name: String, in folder: URL) throws -> [String] {
-        // 整個資料夾被搬走或刪掉時，用讀取錯誤告訴使用者。
         _ = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        var files = try render(old, baseName: name).map {
+            SavedFile(url: folder.appendingPathComponent($0.name), digest: SHA256.hash(data: $0.data))
+        }
+        return try update(new, baseName: name, files: &files)
+    }
+
+    /// 只更新這次轉錄實際寫出的檔案。使用者自己改過或刪掉的檔案不動。
+    static func update(_ transcript: Transcript, baseName name: String, files: inout [SavedFile]) throws -> [String] {
+        let outputs = try Dictionary(uniqueKeysWithValues: render(transcript, baseName: name).map { ($0.name, $0.data) })
         var skipped: [String] = []
-        for (before, after) in zip(try render(old, baseName: name), try render(new, baseName: name)) {
-            let url = folder.appendingPathComponent(after.name)
-            guard let current = try? Data(contentsOf: url), current == before.data else {
-                skipped.append(after.name)
+        for index in files.indices {
+            let url = files[index].url
+            let filename = url.lastPathComponent
+            guard let data = outputs[filename] else { throw CocoaError(.fileWriteUnknown) }
+            let current: Data
+            do {
+                current = try Data(contentsOf: url)
+            } catch CocoaError.fileReadNoSuchFile {
+                skipped.append(filename)
                 continue
             }
-            try after.data.write(to: url, options: .atomic)
+            if current == data { continue }
+            guard SHA256.hash(data: current) == files[index].digest else {
+                skipped.append(filename)
+                continue
+            }
+            try data.write(to: url, options: .atomic)
+            files[index].digest = SHA256.hash(data: data)
+            guard try Data(contentsOf: url) == data else {
+                throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: url.path])
+            }
         }
         return skipped
     }

@@ -178,4 +178,76 @@ private func voice(_ values: [Float], seconds: Double = 60) -> Voiceprint {
         let again = renamed.renamingSpeakers(["小明": "王小明"])
         #expect(try Exporter.update(from: renamed, to: again, baseName: "會議", in: folder) == ["會議.txt"])
     }
+
+    @Test func savingSameNameRetriesRestoredFileAndProtectsEdits() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("restore-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var result = try PipelineResult(saving: transcript, to: folder)
+        let edited = result.files[0]
+        let moved = result.files[1]
+        let backup = moved.appendingPathExtension("bak")
+        try "我改過的內容".write(to: edited, atomically: true, encoding: .utf8)
+        try FileManager.default.moveItem(at: moved, to: backup)
+        #expect(try result.renameSpeakers(["講者 1": "小明"]) == [edited.lastPathComponent, moved.lastPathComponent])
+        #expect(!FileManager.default.fileExists(atPath: moved.path))
+        try FileManager.default.moveItem(at: backup, to: moved)
+        #expect(try result.renameSpeakers([:]) == [edited.lastPathComponent])
+        #expect(try String(contentsOf: moved, encoding: .utf8).contains("小明"))
+        #expect(try String(contentsOf: edited, encoding: .utf8) == "我改過的內容")
+    }
+
+    @Test func retryAfterPartialSaveKeepsLastSuccessfulVersionOfEachFile() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("retry-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var result = try PipelineResult(saving: transcript, to: folder)
+        let blocked = result.files[1]
+        let backup = blocked.appendingPathExtension("bak")
+        try FileManager.default.moveItem(at: blocked, to: backup)
+        try FileManager.default.createDirectory(at: blocked, withIntermediateDirectories: false)
+        #expect(throws: (any Error).self) { try result.renameSpeakers(["講者 1": "小明"]) }
+        #expect(result.transcript.speakers.first == "講者 1")
+        #expect(try String(contentsOf: result.files[0], encoding: .utf8).contains("小明"))
+        try FileManager.default.removeItem(at: blocked)
+        try FileManager.default.moveItem(at: backup, to: blocked)
+        #expect(try result.renameSpeakers(["講者 1": "王先生"]).isEmpty)
+        for url in result.files {
+            #expect(try String(contentsOf: url, encoding: .utf8).contains("王先生"))
+        }
+    }
+
+    @Test func missingFolderDoesNotCommitRename() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("missing-\(UUID().uuidString)")
+        var result = try PipelineResult(saving: transcript, to: folder)
+        try FileManager.default.removeItem(at: folder)
+        #expect(try result.renameSpeakers(["講者 1": "小明"]).count == result.files.count)
+        #expect(result.transcript.speakers.first == "講者 1")
+    }
+
+    @Test func renameAfterRecognitionUpdatesAllFinalFiles() async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("rename-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: base) }
+        var original = transcript
+        original.polished = nil
+        var result = try await TranscriptionPipeline.saveThenRefine(
+            original, originalName: "錄音", outputDirectory: base, started: Date(),
+            polish: { input in
+                input.segments.map {
+                    PolishedParagraph(start: $0.start, end: $0.end, speaker: $0.speaker,
+                                      original: $0.text, polished: $0.text + "。", didPolish: true)
+                }
+            }, name: { _, _ in ("週會", nil) }, onEvent: { _ in }
+        )
+        #expect(result.files.count == 7)
+        for (speaker, name) in [("講者 1", "小明"), ("講者 2", "小芳"), ("小芳", "王小芳")] {
+            #expect(try result.renameSpeakers([speaker: name]).isEmpty)
+            for file in result.files {
+                let text = try String(contentsOf: file, encoding: .utf8)
+                #expect(text.contains("小明") && text.contains(name), "\(file.lastPathComponent)")
+            }
+        }
+        let current = result.transcript
+        #expect(current.segments.map(\.speaker) == ["小明", "王小芳", nil])
+        #expect(current.polished?.map(\.speaker) == current.segments.map(\.speaker))
+        #expect(current.segments.map(\.id) == original.segments.map(\.id))
+    }
 }

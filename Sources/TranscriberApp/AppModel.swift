@@ -117,6 +117,7 @@ final class AppModel {
 
     /// 剛轉好的逐字稿，講者改名後用來更新已匯出的檔案。
     private var finishedResult: PipelineResult?
+    private(set) var speakerSaveIssue: String?
     let vault = VoiceVault()
     private(set) var vaultIsEmpty = true
     private(set) var isIdentifying = false
@@ -502,6 +503,7 @@ final class AppModel {
 
     private func clearSpeakers() {
         finishedResult = nil
+        speakerSaveIssue = nil
         speakerSuggestions = [:]
     }
 
@@ -519,7 +521,7 @@ final class AppModel {
                 let matches = VoiceMatcher.match(unnamed, with: records)
                 let certain = matches.filter(\.value.isCertain).mapValues(\.name)
                 speakerSuggestions = matches.filter { !$0.value.isCertain }.mapValues(\.name)
-                applyNames(certain)
+                guard applyNames(certain) else { return }
                 if !certain.isEmpty {
                     showNotice("已認出：\(Set(certain.values).sorted().joined(separator: "、"))")
                 } else if matches.isEmpty {
@@ -533,10 +535,12 @@ final class AppModel {
         }
     }
 
-    func renameSpeaker(_ speaker: String, to newName: String, remember: Bool) {
+    func renameSpeaker(_ speaker: String, to newName: String, remember: Bool) -> Bool {
         let name = Self.cleanName(newName)
-        guard !name.isEmpty, let voiceprints = finishedResult?.voiceprints else { return }
-        if remember, let voiceprint = voiceprints[speaker] {
+        guard !name.isEmpty, speakers.contains(speaker) else { return false }
+        let voiceprint = finishedResult?.voiceprints[speaker]
+        guard applyNames([speaker: name]) else { return false }
+        if remember, let voiceprint {
             do {
                 try vault.add(VoiceRecord(name: name, voiceprint: voiceprint))
                 refreshVault()
@@ -545,32 +549,43 @@ final class AppModel {
                 showNotice("聲音沒有記住：\(error.localizedDescription)")
             }
         }
-        applyNames([speaker: name])
+        return true
     }
 
-    /// 改名並更新已匯出的檔案。
-    private func applyNames(_ names: [String: String]) {
+    /// 逐檔確認儲存結果後，才更新畫面和聲紋對應。
+    private func applyNames(_ names: [String: String]) -> Bool {
+        guard !names.isEmpty else { return true }
+        guard var result = finishedResult else { return false }
         let changes = names.filter { $0.key != $0.value }
-        guard !changes.isEmpty, var result = finishedResult else { return }
-        let old = result.transcript
-        result.transcript = old.renamingSpeakers(changes)
+        let skipped: [String]
+        do {
+            skipped = try result.renameSpeakers(changes)
+        } catch {
+            // 前幾個檔案可能已寫入，保留它們的摘要，讓使用者可以接著重試。
+            finishedResult = result
+            stageText = "講者尚未全部儲存"
+            speakerSaveIssue = "\(error.localizedDescription) 請再按一次儲存。"
+            return false
+        }
+        let savedCount = result.files.count - skipped.count
+        stageText = "講者已儲存（\(savedCount)/\(result.files.count)）"
+        speakerSaveIssue = skipped.isEmpty ? nil : "檔案已修改或移走，未更新：\(skipped.joined(separator: "、"))"
+        guard savedCount > 0 else {
+            stageText = "講者未儲存"
+            return false
+        }
         for (from, to) in changes {
+            speakerSuggestions[from] = nil
             guard let moved = result.voiceprints.removeValue(forKey: from) else { continue }
             // 兩位講者合併成同一人時，聲紋也合併。
             let other = result.voiceprints[to]
             result.voiceprints[to] = other.flatMap {
                 Voiceprint(averaging: [$0.vector, moved.vector], seconds: $0.seconds + moved.seconds)
             } ?? moved
-            speakerSuggestions[from] = nil
         }
         finishedResult = result
         segments = result.transcript.segments
-        do {
-            let skipped = try Exporter.update(from: old, to: result.transcript, baseName: result.baseName, in: result.outputFolder)
-            if !skipped.isEmpty { showNotice("這些檔案你改過或移走了，沒有更新講者名字：\(skipped.joined(separator: "、"))") }
-        } catch {
-            showNotice("講者名字沒有寫進檔案：\(error.localizedDescription)")
-        }
+        return true
     }
 
     private func showNotice(_ text: String) {

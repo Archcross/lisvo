@@ -288,6 +288,9 @@ struct ContentView: View {
                         .foregroundStyle(.tertiary)
                 }
             }
+            if let issue = model.speakerSaveIssue {
+                Text(issue).foregroundStyle(.orange).lineLimit(1).help(issue)
+            }
             ForEach(model.notices, id: \.self) { notice in
                 Text(notice).foregroundStyle(.orange)
             }

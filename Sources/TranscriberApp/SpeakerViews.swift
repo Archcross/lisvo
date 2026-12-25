@@ -62,6 +62,7 @@ private struct SpeakerNameEditor: View {
     let speaker: String
     let onClose: () -> Void
     @State private var name: String
+    @State private var saveError: String?
     @AppStorage("rememberVoice") private var remember = false
 
     init(speaker: String, suggestion: String?, onClose: @escaping () -> Void) {
@@ -78,6 +79,9 @@ private struct SpeakerNameEditor: View {
             TextField("名字", text: $name)
                 .textFieldStyle(.roundedBorder)
                 .onSubmit(save)
+            if let saveError {
+                Text(saveError).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+            }
             Toggle("記住這個人的聲音，下次可以認出來", isOn: $remember)
                 .disabled(!canRemember)
             Text(canRemember
@@ -100,8 +104,11 @@ private struct SpeakerNameEditor: View {
 
     private func save() {
         guard !AppModel.cleanName(name).isEmpty else { return }
-        model.renameSpeaker(speaker, to: name, remember: remember && model.canRemember(speaker))
-        onClose()
+        if model.renameSpeaker(speaker, to: name, remember: remember && model.canRemember(speaker)) {
+            onClose()
+        } else {
+            saveError = model.speakerSaveIssue ?? "講者已變更，請重新選擇。"
+        }
     }
 }
 

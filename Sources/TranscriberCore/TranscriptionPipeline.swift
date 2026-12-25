@@ -41,11 +41,26 @@ public enum PipelineEvent: Sendable {
 }
 
 public struct PipelineResult: Sendable {
-    public var outputFolder: URL
-    public var files: [URL]
-    public var transcript: Transcript
-    /// 輸出檔案的名稱（不含副檔名），講者改名後更新檔案用。
-    public var baseName: String
+    public let outputFolder: URL
+    private var savedFiles: [Exporter.SavedFile]
+    public var files: [URL] { savedFiles.map(\.url) }
+    public private(set) var transcript: Transcript
+    public var baseName: String { outputFolder.lastPathComponent }
+
+    init(saving transcript: Transcript, to folder: URL) throws {
+        outputFolder = folder
+        self.transcript = transcript
+        savedFiles = try Exporter.save(transcript, baseName: folder.lastPathComponent, to: folder)
+    }
+
+    /// 寫入成功才切換畫面使用的逐字稿。中途失敗時保留各檔已寫入的版本，供下次儲存比對。
+    public mutating func renameSpeakers(_ names: [String: String]) throws -> [String] {
+        let renamed = transcript.renamingSpeakers(names)
+        let skipped = try Exporter.update(renamed, baseName: baseName, files: &savedFiles)
+        if skipped.count < savedFiles.count { transcript = renamed }
+        return skipped
+    }
+
     /// 講者名稱 → 聲紋。只在記憶體裡，不寫進輸出檔。
     public var voiceprints: [String: Voiceprint] = [:]
 }
@@ -182,7 +197,7 @@ public enum TranscriptionPipeline {
         var transcript = original
         transcript.processingSeconds = Date().timeIntervalSince(started)
         let originalFolder = uniqueFolder(in: outputDirectory, title: originalName, date: started)
-        let originalFiles = try Exporter.write(transcript, baseName: originalFolder.lastPathComponent, to: originalFolder)
+        let savedOriginal = try PipelineResult(saving: transcript, to: originalFolder)
         onEvent(.originalSaved(transcript))
 
         if let polish {
@@ -211,16 +226,15 @@ public enum TranscriptionPipeline {
         let folder = finalName == originalName
             ? originalFolder
             : uniqueFolder(in: outputDirectory, title: finalName, date: started)
-        var result = PipelineResult(outputFolder: originalFolder, files: originalFiles, transcript: transcript, baseName: originalFolder.lastPathComponent)
+        let result: PipelineResult
         do {
-            result.files = try Exporter.write(transcript, baseName: folder.lastPathComponent, to: folder)
-            result.outputFolder = folder
-            result.baseName = folder.lastPathComponent
-            if folder != originalFolder { removeOriginal(originalFiles, in: originalFolder) }
+            result = try PipelineResult(saving: transcript, to: folder)
+            if folder != originalFolder { removeOriginal(savedOriginal.files, in: originalFolder) }
         } catch {
+            result = savedOriginal
             onEvent(.notice("完整版存檔失敗，已保留原稿：\(error.localizedDescription)"))
         }
-        onEvent(.transcriptReady(transcript))
+        onEvent(.transcriptReady(result.transcript))
         return result
     }
 

@@ -108,5 +108,8 @@ if __name__ == "__main__":
     elif sys.argv[1:2] == ["--overlap"]:
         from overlap.worker import run
         run(samples, *sys.argv[2:])
+    elif sys.argv[1:2] == ["--punct"]:
+        from punc import run
+        run(*sys.argv[2:])
     else:
         main(*sys.argv[1:])

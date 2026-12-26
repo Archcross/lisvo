@@ -209,6 +209,18 @@ public enum TranscriptionPipeline {
             try Task.checkCancellation()
             if settings.engine == .precise, settings.language == .zhTW {
                 TaiwanTranscriptSpelling.apply(to: &segments)
+                do {
+                    let punctuated = try await PrecisionPunctuation.run(segments) {
+                        onEvent(.stage(.transcription, $0))
+                    }
+                    try Task.checkCancellation()
+                    segments = punctuated.segments
+                    onEvent(.stage(.transcription, "標點與斷句完成，補入 \(punctuated.inserted) 處、斷句升級 \(punctuated.upgraded) 處"))
+                } catch {
+                    try Task.checkCancellation()
+                    if error is CancellationError { throw error }
+                    onEvent(.notice("標點模型不可用，已保留原標點。\(error.localizedDescription)"))
+                }
             }
             let transcript = Transcript(
                 sourceFileName: input.lastPathComponent,

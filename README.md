@@ -24,6 +24,7 @@ and shows live captions with translation, all on your Mac.
   - 精確模式會比對同一份錄音反覆出現的英文拼法。若 Qwen 寫成中文音譯，而 Apple 語音在相同位置辨認出英文，會用錄音別處已出現的英文詞提示 Qwen，從兩個切點複核。只有兩次都符合左右文時才換字。相近人名仍可能混淆，請核對原音和正確拼法。詞彙只用於本次工作，不另外建立詞庫。
   - 可以在「設定」填入精確模式的常用詞，例如同事的英文名、部門名和專用術語，最多 60 個。填了之後會帶著這些詞多聽一次錄音，只有前後各兩個字都相同、讀音也相近時，才把原文換成你填的詞，其他差異一律不採用。英文詞無法逐字比讀音，請核對人名。詞彙只存在這台 Mac，沒填就不會多聽。命令列用 `--vocabulary 詞彙檔`。
   - 精確模式的中文（台灣）會在校對後統一口語「喔」和「計畫」的寫法。這是書寫調整，沒有增加聽到的內容。
+  - 精確模式的中文（台灣）會在分講者後，用本機輕量標點模型搭配字詞停頓補強缺失標點、將長句中適當逗號升級為句號或問號，並依句末標點分段。程式強制核對字詞完全不變，絕不增刪或改字。首次使用會下載約 285 MB 的標點模型並驗證雜湊，不可用時保留原標點。
   - 繁中精確模式會依前後文區分「紀錄」與「記錄」等同音字。部分歧義還需有 Apple 語音和同場詞彙佐證。可能判斷錯誤，請核對重要用詞。
   - 精確模式只輸出逐字稿與時間軸，保留原檔名。Apple Intelligence 只能從兩個已有的候選詞中選擇。程式先核對字數、每個字的注音和聲調，讀音不確定就保留原詞。候選詞交換順序後，模型兩次都選同一詞才能改。模型不能增刪文字、改語氣、另作潤飾或摘要。語音辨識器仍可根據錄音重聽漏字。
   - 本機測試版的繁中精確模式分辨出兩位以上講者時，會檢查停頓和時間偏長的字。兩個切點都聽到相同的「嗯」類回應，或都聽到「OK」，且附近未出現同一回應，才嘗試補字。「嗯」還需要檢出低頻人聲重新起音。自動補回的短回應另列為未知講者，請核對原音，不能據此判斷誰同意了什麼。
@@ -235,6 +236,7 @@ swift run transcriber-cli --voices 錄音1.m4a 錄音2.m4a
 模型存放位置：
 
 - Qwen 台灣版共用模型放在 `~/Library/Application Support/Lisvo/Models/Qwen` 的版本子目錄
+- 標點模型（精確模式用）：`~/Library/Application Support/Lisvo/Models/Punctuation` 的版本子目錄
 - 分講者：`~/Library/Application Support/Lisvo/Models/Diarization`
 - 記住的聲音（不是模型，已加密）：`~/Library/Application Support/Lisvo/Voices/voices.json`
 - 即時字幕草稿（不是模型，存檔後就刪除）：`~/Library/Application Support/Lisvo/Drafts`
@@ -258,6 +260,7 @@ swift run transcriber-cli --voices 錄音1.m4a 錄音2.m4a
 | 元件 | 用途 | 授權 |
 |---|---|---|
 | [Maxkuo Qwen3-ASR-1.7B-zh-TW-mlx-q8](https://huggingface.co/Maxkuo/Qwen3-ASR-1.7B-zh-TW-mlx-q8) | 台灣華語模型，使用原始 8 位元檔案 | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
+| [FunASR CT-Transformer 標點模型](https://huggingface.co/csukuangfj/sherpa-onnx-punct-ct-transformer-zh-en-vocab272727-2024-04-12) | 精確模式中文標點與句界分段，離線以 MLX 執行 | Apache 2.0 |
 | [mlx-qwen3-asr](https://github.com/moona3k/mlx-qwen3-asr) | 本機辨識器 | Apache 2.0 |
 | [FluidAudio](https://github.com/FluidInference/FluidAudio) | 分講者流程 | Apache 2.0 |
 | [speaker-diarization-coreml](https://huggingface.co/FluidInference/speaker-diarization-coreml) | 分講者模型，由 [pyannote/speaker-diarization-community-1](https://huggingface.co/pyannote/speaker-diarization-community-1) 轉換 | CC BY 4.0 |

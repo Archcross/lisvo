@@ -13,4 +13,9 @@ public enum ModelLocations {
     public static var diarization: URL {
         root.appendingPathComponent("Diarization", isDirectory: true)
     }
+
+    /// 繁中精確模式專用的輕量標點恢復模型（CT-Transformer）。
+    public static var punctuation: URL {
+        root.appendingPathComponent("Punctuation", isDirectory: true)
+    }
 }

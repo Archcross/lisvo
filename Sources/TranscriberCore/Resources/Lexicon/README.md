@@ -18,4 +18,4 @@ Lisvo 的中文校正（字形修正、同音字挑選）用的字庫，從[知�
   只收錄詞與次數或機率，不含語料原文。
 - `data-context.txt` 另一部分由 [twngrams](https://huggingface.co/datasets/taiwan-corpora/twngrams)（CC0 1.0）統計而得。
 
-更新方式：從知音倉庫複製同名檔案覆蓋，並記下知音的版本。
+更新時，先在知音的 `Source/Data` 執行 `make all` 產生 `data.txt`。`data-context.txt` 已納入知音版本控制，這個指令不會重建它。複製這兩個檔案到本目錄，再比對檔案內容並記下知音的版本。

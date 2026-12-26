@@ -74,6 +74,7 @@ struct QwenWorker: Sendable {
         worker.standardError = FileHandle.nullDevice
         worker.standardInput = FileHandle.nullDevice
         try Task.checkCancellation()
+        let exit = worker.exitSignal()
         try worker.run()
         return try await withTaskCancellationHandler {
             defer {
@@ -103,7 +104,7 @@ struct QwenWorker: Sendable {
                     onEvent(.segments([TranscriptSegment(start: item.start, end: item.end, text: text)]))
                 }
             }
-            worker.waitUntilExit()
+            for await _ in exit {}
             try Task.checkCancellation()
             guard worker.terminationStatus == 0, let last = chunks.last else { throw QwenError.recognition }
             if let windows {

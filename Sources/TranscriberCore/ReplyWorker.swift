@@ -17,6 +17,7 @@ enum ReplyWorker {
         process.standardError = FileHandle.nullDevice
         process.standardInput = FileHandle.nullDevice
         try Task.checkCancellation()
+        let exit = process.exitSignal()
         try process.run()
         return try await withTaskCancellationHandler {
             defer {
@@ -38,7 +39,7 @@ enum ReplyWorker {
                     status("重聽短回應（\(values.count)/\(row.total)）")
                 }
             }
-            process.waitUntilExit()
+            for await _ in exit {}
             try Task.checkCancellation()
             guard process.terminationStatus == 0, values.count == (values.first?.total ?? 0)
             else { throw QwenError.recognition }

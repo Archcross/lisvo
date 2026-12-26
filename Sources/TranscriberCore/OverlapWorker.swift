@@ -25,6 +25,7 @@ enum OverlapWorker {
         worker.standardError = FileHandle.nullDevice
         worker.standardInput = FileHandle.nullDevice
         try Task.checkCancellation()
+        let exit = worker.exitSignal()
         try worker.run()
         return try await withTaskCancellationHandler {
             defer {
@@ -40,7 +41,7 @@ enum OverlapWorker {
                 windows.append(w)
                 status("分離並重聽重疊語音（\(windows.count)/\(total)）")
             }
-            worker.waitUntilExit()
+            for await _ in exit {}
             try Task.checkCancellation()
             guard worker.terminationStatus == 0, windows.count == (windows.first?.total ?? 0)
             else { throw QwenError.recognition }

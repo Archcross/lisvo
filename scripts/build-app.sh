@@ -28,9 +28,9 @@ done
 
 if [[ "${LISVO_PREVIEW:-0}" == 1 ]]; then
   plutil -replace CFBundleIdentifier -string com.archcross.transcriber.preview15 "$APP/Contents/Info.plist"
-  plutil -replace CFBundleName -string "Lisvo Preview 0.2.14" "$APP/Contents/Info.plist"
-  plutil -replace CFBundleDisplayName -string "Lisvo Preview 0.2.14" "$APP/Contents/Info.plist"
-  sed -i '' 's/"聽字"/"聽字測試版 0.2.14"/g' "$APP/Contents/Resources/zh-Hant.lproj/InfoPlist.strings"
+  plutil -replace CFBundleName -string "Lisvo Preview 0.2.15" "$APP/Contents/Info.plist"
+  plutil -replace CFBundleDisplayName -string "Lisvo Preview 0.2.15" "$APP/Contents/Info.plist"
+  sed -i '' 's/"聽字"/"聽字測試版 0.2.15"/g' "$APP/Contents/Resources/zh-Hant.lproj/InfoPlist.strings"
 fi
 # 授權檔放進 Resources/Licenses：App 裡編進了第三方套件的程式碼，散布 App 時要附上它們的授權全文。
 # 套件原始碼在 SwiftPM 的 .build/checkouts；少了任何一份就停下來，不打包缺授權檔的 App。

@@ -147,7 +147,7 @@ struct ContentView: View {
                 ForEach(EngineKind.allCases) { Text($0.displayName).tag($0) }
             }
             .toolbarMenu(isDisabled: isBusy)
-            .help("快速：Mac 內建辨識。精準：Whisper 模型。")
+            .help("快速使用 Apple，標準使用 Qwen 台灣版。精確以 Qwen 為底，搭配 Apple 語音和 Apple Intelligence 核對用詞。")
         }
         ToolbarSpacer(.fixed, placement: .navigation)
         ToolbarItem(placement: .navigation) {
@@ -155,7 +155,7 @@ struct ContentView: View {
                 ForEach(model.languageOptions) { Text($0.displayName).tag($0) }
             }
             .toolbarMenu(isDisabled: isBusy)
-            .help("音檔裡說話的語言。精準模式可以自動偵測。")
+            .help("標準與精確支援中文（台灣）。其他語言請選快速。")
         }
         ToolbarSpacer(.fixed, placement: .navigation)
         ToolbarItem(placement: .navigation) {
@@ -166,11 +166,13 @@ struct ContentView: View {
             .help("音檔裡有幾個人說話")
         }
         ToolbarSpacer(.fixed, placement: .navigation)
-        ToolbarItem(placement: .navigation) {
-            Toggle("AI 潤飾", isOn: $model.polish)
-                .toggleStyle(.button)
-                .disabled(isBusy)
-                .help("用 Mac 內建 AI 修錯字、補標點、刪口頭禪。另存一份，原文不變。")
+        if model.mode != .precise {
+            ToolbarItem(placement: .navigation) {
+                Toggle("AI 潤飾", isOn: $model.polish)
+                    .toggleStyle(.button)
+                    .disabled(isBusy)
+                    .help("用 Mac 內建 AI 修錯字、補標點、刪口頭禪。另存一份，原文不變。")
+            }
         }
     }
 
@@ -234,18 +236,40 @@ struct ContentView: View {
     // MARK: - 中間：逐字稿
 
     private var transcript: some View {
-        TranscriptList(
+        @Bindable var model = model
+        return TranscriptList(
             segments: model.segments,
             isFinal: model.isFinalized,
             // 即時字幕時也算「進行中」：顯示等待提示、新句子出現時自動捲到底。
             isRunning: model.isRunning || model.isLive,
             hasInput: model.inputURL != nil || model.isLive,
             task: model.task,
+            mode: model.mode,
             onChooseInput: model.chooseInput,
             activeID: model.activeSegmentID,
             onSelect: model.play
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if model.task == .transcribe && model.mode == .precise
+                && model.speakerChoice != SpeakerChoice.off {
+                HStack(spacing: 18) {
+                    Toggle("擴大短回應重聽", isOn: $model.recoverReplies)
+                        .help("繁中精確模式分辨出兩人以上時，會自動重聽「嗯」和「OK」。勾選後也會檢查重複語句和分段交界。")
+                    if model.hasOverlapModel {
+                        Toggle("分離重疊語音", isOn: $model.separateOverlap)
+                            .help("分離兩人同時說話的片段，強化較小的人聲再重聽。插話可能標為未知講者，請核對原音。")
+                    }
+                    Text("實驗功能，會增加轉錄時間").foregroundStyle(.secondary)
+                }
+                .toggleStyle(.checkbox)
+                .font(.callout)
+                .disabled(isBusy)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity)
+                .background(.bar)
+            }
+        }
         // 檔案拖到視窗上時，中間整塊變色，表示放開就會收下。
         .overlay {
             if isDropTargeted, !model.isRunning, !model.isLive {
@@ -369,6 +393,7 @@ struct TranscriptList: View {
     let isRunning: Bool
     let hasInput: Bool
     let task: WorkTask
+    let mode: EngineKind
     let onChooseInput: () -> Void
     /// 正在播放的那一句，標上底色。
     let activeID: UUID?
@@ -429,13 +454,21 @@ struct TranscriptList: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if hasInput {
             // 已經有檔案就不能點，免得誤開選檔視窗；要換檔點檔名，或按叉號清除。
-            hint(symbol: "text.alignleft", "按「開始轉錄」")
+            hint(symbol: "text.alignleft", "按「開始轉錄」", detail: modeDetail)
         } else {
             Button(action: onChooseInput) {
-                hint(symbol: "arrow.down.doc", "把音檔或影片拖到這裡", detail: "或點一下選擇檔案")
+                hint(symbol: "arrow.down.doc", "把音檔或影片拖到這裡", detail: modeDetail ?? "或點一下選擇檔案")
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+        }
+    }
+
+    private var modeDetail: String? {
+        switch mode {
+        case .standard: "使用 Qwen 台灣版，與精確模式共用約 2.2 GB 的模型。"
+        case .precise: "比對 Qwen 與 Apple 語音，重聽有疑問的短詞與漏字，Apple Intelligence 只核對字數與讀音相同的詞，保留口語和重複。"
+        case .fast, .accurate: nil
         }
     }
 
@@ -463,7 +496,7 @@ struct SegmentRow: View {
             Text(Exporter.clock(segment.start))
                 .font(.system(.callout, design: .monospaced))
                 .foregroundStyle(isActive ? Color.accentColor : Color(nsColor: .tertiaryLabelColor))
-            // 快速模式轉錄中還沒有講者，等分講者完成才補上；精準模式一開始就有。
+            // 分講者完成後才補上講者。
             if let speaker = segment.speaker {
                 Text(speaker)
                     .font(.callout.weight(.medium))

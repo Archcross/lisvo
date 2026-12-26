@@ -194,7 +194,7 @@ public enum Exporter {
 
     /// 中日文句子直接相接，其他語言用空白隔開。
     static func separator(for transcript: Transcript) -> String {
-        let language = transcript.detectedLanguage ?? transcript.language.whisperCode ?? ""
+        let language = transcript.detectedLanguage ?? transcript.language.languageCode ?? ""
         let cjk = ["zh", "yue", "ja"].contains { language.hasPrefix($0) }
         return cjk ? "" : " "
     }

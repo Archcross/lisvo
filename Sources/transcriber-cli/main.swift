@@ -3,7 +3,7 @@ import Foundation
 import TranscriberCore
 
 // 命令列測試工具：跑和 App 完全相同的流程，用來驗證核心邏輯與量測速度。
-// 用法：transcriber-cli <音檔> [--mode fast|accurate] [--lang zhTW|yue|en|ja|ko|auto]
+// 用法：transcriber-cli <音檔> [--mode fast|standard|precise] [--lang zhTW|yue|en|ja|ko]
 //       [--speakers auto|N|off] [--polish] [--out 資料夾]
 //       transcriber-cli <音檔> --live [--speed 倍速] [--lang …] [--bilingual]   模擬即時字幕：照時間一段一段送進辨識器
 //       （--bilingual：同時跑英文辨識器，中英夾雜用）
@@ -28,7 +28,7 @@ struct Options {
 }
 
 func usage() -> Never {
-    FileHandle.standardError.write(Data("用法：transcriber-cli <音檔> [--mode fast|accurate] [--lang zhTW|yue|en|ja|ko|auto] [--speakers auto|N|off] [--polish] [--out 資料夾]\n       transcriber-cli <音檔> --live [--speed 倍速] [--lang zhTW|yue|en|ja|ko] [--bilingual]\n".utf8))
+    FileHandle.standardError.write(Data("用法：transcriber-cli <音檔> [--mode fast|standard|precise] [--lang zhTW|yue|en|ja|ko] [--speakers auto|N|off] [--polish] [--out 資料夾]\n       transcriber-cli <音檔> --live [--speed 倍速] [--lang zhTW|yue|en|ja|ko] [--bilingual]\n".utf8))
     exit(2)
 }
 
@@ -46,10 +46,10 @@ func parse() -> Options {
         }
         switch flag {
         case "--mode":
-            guard let engine = EngineKind(rawValue: value()) else { usage() }
+            guard let engine = EngineKind(mode: value()) else { usage() }
             options.engine = engine
         case "--lang":
-            guard let language = TranscriptionLanguage(rawValue: value()) else { usage() }
+            guard let language = TranscriptionLanguage(rawValue: value()), language != .auto else { usage() }
             options.language = language
         case "--speakers":
             let raw = value()
@@ -79,6 +79,7 @@ func parse() -> Options {
             usage()
         }
     }
+    if options.engine == .precise && options.polish { usage() }
     return options
 }
 
@@ -181,7 +182,9 @@ let settings = JobSettings(
     speakerDetection: options.speakerDetection,
     speakerCount: options.speakerCount,
     polish: options.polish,
-    outputDirectory: options.output
+    outputDirectory: options.output,
+    separateOverlap: ProcessInfo.processInfo.environment["LISVO_OVERLAP_MODEL"] != nil,
+    recoverReplies: ProcessInfo.processInfo.environment["LISVO_RECOVER_REPLIES"] == "1"
 )
 
 let started = Date()

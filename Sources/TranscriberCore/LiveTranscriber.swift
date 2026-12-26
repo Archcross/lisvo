@@ -21,7 +21,7 @@ public enum LiveTranscriberError: LocalizedError {
 }
 
 /// 即時字幕：聲音一邊送進來，一邊出字。用 Mac 內建的 SpeechTranscriber（快速模式同一套），
-/// 暫定文字（volatile）先顯示，講完一句再換成定案文字。Whisper 要一段一段處理，延遲太長，不用在這裡。
+/// 暫定文字（volatile）先顯示，講完一句再換成定案文字。
 ///
 /// 執行緒：`append` 由擷取聲音的那條佇列依序呼叫（同一時間只有一個呼叫），
 /// 轉檔器只在 `append` 裡使用；送進辨識器的串流本身可以跨執行緒使用。所以標成 @unchecked Sendable。

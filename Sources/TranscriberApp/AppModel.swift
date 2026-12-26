@@ -62,13 +62,16 @@ final class AppModel {
     var mode: EngineKind {
         didSet {
             UserDefaults.standard.set(mode.rawValue, forKey: Keys.mode)
-            // 快速模式需要指定語言，切過去時把「自動偵測」換成預設語言。
-            if mode == .fast, language == .auto { language = .zhTW }
+            // 台灣版僅支援中文，Apple 需要指定語言。
+            if !mode.languages.contains(language) { language = .zhTW }
         }
     }
     var language: TranscriptionLanguage {
         didSet { UserDefaults.standard.set(language.rawValue, forKey: Keys.language) }
     }
+    let hasOverlapModel = Bundle.main.url(forResource: "MossFormer2", withExtension: "npz") != nil
+    var separateOverlap = false
+    var recoverReplies = false
     var speakerChoice: Int {
         didSet { UserDefaults.standard.set(speakerChoice, forKey: Keys.speakers) }
     }
@@ -219,7 +222,7 @@ final class AppModel {
     }
 
     var languageOptions: [TranscriptionLanguage] {
-        mode == .accurate ? TranscriptionLanguage.allCases : TranscriptionLanguage.allCases.filter { $0 != .auto }
+        mode.languages
     }
 
     var canStart: Bool { inputURL != nil && !isRunning && !isLive }
@@ -245,8 +248,9 @@ final class AppModel {
         } else {
             outputDirectory = Self.defaultOutputDirectory
         }
-        // 舊版存過「比較」（both），讀不到對應的模式時退回快速。
-        mode = defaults.string(forKey: Keys.mode).flatMap(EngineKind.init(rawValue:)) ?? .fast
+        // 測試版獨立保存偏好，不和正式版搶收 iCloud 及上次未完成的即時字幕。
+        let preview = Bundle.main.bundleIdentifier?.hasPrefix("com.archcross.transcriber.preview") == true
+        mode = EngineKind.restoredMode(defaults.string(forKey: Keys.mode), fallback: preview ? .precise : .fast)
         language = defaults.string(forKey: Keys.language).flatMap(TranscriptionLanguage.init(rawValue:)) ?? .zhTW
         speakerChoice = defaults.object(forKey: Keys.speakers) as? Int ?? SpeakerChoice.auto
         polish = defaults.bool(forKey: Keys.polish)
@@ -256,11 +260,11 @@ final class AppModel {
         liveSource = source
         liveAudio = defaults.string(forKey: Keys.liveAudio).flatMap(LiveAudioSource.init(rawValue:)) ?? .system
         liveTranslation = savedTranslation.isAvailable(listening: source) ? savedTranslation : .off
-        autoCheckUpdates = defaults.object(forKey: Keys.autoCheckUpdates) as? Bool ?? true
-        inbox = Self.prepareInbox()
+        autoCheckUpdates = defaults.object(forKey: Keys.autoCheckUpdates) as? Bool ?? !preview
+        inbox = preview ? nil : Self.prepareInbox()
         vaultIsEmpty = vault.isEmpty
-        if mode == .fast, language == .auto { language = .zhTW }
-        Task { await recoverDrafts() }
+        if !mode.languages.contains(language) { language = .zhTW }
+        if !preview { Task { await recoverDrafts() } }
         startWatchingInbox()
         if autoCheckUpdates {
             updateCheckTask = Task { [weak self] in
@@ -416,8 +420,10 @@ final class AppModel {
             language: language,
             speakerDetection: speakerChoice != SpeakerChoice.off,
             speakerCount: speakerChoice > 0 ? speakerChoice : nil,
-            polish: polish,
-            outputDirectory: activeOutputDirectory
+            polish: mode != .precise && polish,
+            outputDirectory: activeOutputDirectory,
+            separateOverlap: hasOverlapModel && separateOverlap,
+            recoverReplies: recoverReplies
         )
 
         phase = .running
@@ -611,7 +617,7 @@ final class AppModel {
     }
 
     /// 擷取電腦聲音或麥克風、即時辨識，字幕顯示在浮動視窗，定案的句子同時列在主視窗。
-    /// 只用 Mac 內建辨識（Whisper 要一段一段處理，延遲太長），不分講者、不潤飾；語言用「聽」選的那一種。
+    /// 只用 Mac 內建辨識，不分講者、不潤飾；語言用「聽」選的那一種。
     private func startLive() async {
         guard !isLive, !isStartingLive, !isRunning, canSave(to: outputDirectory) else { return }
         chosenTask = .live

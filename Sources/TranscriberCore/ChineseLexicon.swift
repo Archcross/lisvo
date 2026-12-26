@@ -20,6 +20,7 @@ public final class ChineseLexicon: Sendable {
     private let bestReadingByWord: [String: (reading: String, score: Double)]
     /// 單字 → 所有讀音，分數由高到低。字單獨成詞時無法從詞決定破音字的讀音，要知道還有哪些讀法。
     private let readingsByCharacter: [String: [String]]
+    private let ambiguous: Set<String>
     private let context: Data?
     /// 詞庫裡最長的詞有幾個字，限制查詢範圍用。
     public let maximumWordLength: Int
@@ -43,6 +44,7 @@ public final class ChineseLexicon: Sendable {
         var byReading: [String: [Entry]] = [:]
         var byWord: [String: (reading: String, score: Double)] = [:]
         var byCharacter: [String: [(reading: String, score: Double)]] = [:]
+        var multiple = Set<String>()
         var longest = 1
         for line in wordsText.split(separator: "\n", omittingEmptySubsequences: true) {
             guard let first = line.first, first != "#", first != "_" else { continue }
@@ -52,13 +54,17 @@ public final class ChineseLexicon: Sendable {
             let word = String(fields[1])
             byReading[reading, default: []].append(Entry(word: word, score: score))
             if word.count == 1 { byCharacter[word, default: []].append((reading, score)) }
-            if let existing = byWord[word], existing.score >= score { continue }
+            if let existing = byWord[word] {
+                if existing.reading != reading { multiple.insert(word) }
+                if existing.score >= score { continue }
+            }
             byWord[word] = (reading, score)
             longest = max(longest, word.count)
         }
         for key in byReading.keys {
             byReading[key]?.sort { $0.score > $1.score }
         }
+        ambiguous = multiple
         wordsByReading = byReading
         bestReadingByWord = byWord
         readingsByCharacter = byCharacter.mapValues { $0.sorted { $0.score > $1.score }.map(\.reading) }
@@ -74,6 +80,19 @@ public final class ChineseLexicon: Sendable {
     /// 這個詞分數最高的讀音，每個字一個。
     public func readings(of word: String) -> [String]? {
         bestReadingByWord[word].map { $0.reading.split(separator: "-").map(String.init) }
+    }
+
+    /// 優先用整詞確定破音字。沒有整詞讀音時，每個字都必須只有一種讀法。
+    func unambiguousReadings(of word: String) -> [String]? {
+        guard !ambiguous.contains(word) else { return nil }
+        if let exact = readings(of: word) { return exact }
+        var result: [String] = []
+        for c in word {
+            let options = readings(ofCharacter: c)
+            guard options.count == 1 else { return nil }
+            result.append(options[0])
+        }
+        return result
     }
 
     /// 這個字的所有讀音，分數由高到低。

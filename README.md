@@ -11,13 +11,30 @@ and shows live captions with translation, all on your Mac.
 
 ## 功能
 
-- **兩種辨識模式**
-  - 快速：Mac 內建語音辨識（Speech 框架的 SpeechTranscriber）。要指定語言。系統缺少這個語言的模型時，Lisvo 會要求 macOS 下載並安裝。
-  - 精準：Whisper large-v3-turbo（WhisperKit，Core ML 版）。第一次使用會下載模型，可以自動偵測語言。
-- **兩種模式對講者的方式不同**
-  - 快速：先轉整個檔案，再用每個片語的時間對到講者，一句話中途換人會切開。文字最早出現。
-  - 精準：開啟分講者時先找出每位講者說話的時段，再把每位講者連續說話的那段聲音分別交給 Whisper。WhisperKit 對中文的逐字時間不可靠，
-    用字詞時間對講者會錯，所以改成這樣；代價是少了跨講者的前後文，偶爾會有錯字。
+以下介紹目前開發版。已發布版本提供的轉錄模式與安裝內容請參考 [Releases](https://github.com/Archcross/lisvo/releases)。
+
+- **檔案轉錄模式**
+  - 快速使用 Apple 語音辨識。請指定語言，缺少語言包時會由 macOS 下載。
+  - 標準使用 Qwen3-ASR 台灣版，適合台灣華語及中英夾雜。依音訊長度及停頓切段，句子時間為估計值。
+  - 精確以 Qwen 為底，對照 Apple 語音的片語時間與文字。只參考本次錄音的第一輪辨識稿。對齊的近音詞會比對其他段落的用詞。兩邊寫法都不可靠時，若其他段落多次出現唯一符合讀音條件的詞，也會列入修正。單字差異會檢查是否會拆開既有的詞。
+  - 精確模式會用 Qwen 重聽部分差異附近的 14 秒，核對用詞與相鄰文字。少數連接詞、助動詞必須連同左右文字都符合才替換。音檔不超過 14 秒時略過重聽。另由本機 Apple Intelligence 就字庫與讀音符合條件的候選詞依上下文二選一，交換順序仍選 Apple 才替換。若 Qwen 整段空白則用同一時段的 Apple 文字補回。語音權限或 Apple Intelligence 不可用時會提示並保留能取得的結果。
+  - 精確模式也會比對短詞和漏字。在兩側文字一致、語音連續時，取出差異所在的短片段重新辨識。重聽同時確認候選詞和前後文才改，新增的字沿用相鄰字的時間。沒有額外下載模型。
+  - 精確模式也會用前後文核對同音詞、重複句型與人稱。兩個辨識器在詞中間有分歧時，會挑選部分片段從兩個不同位置重聽。只有兩次結果相同、前後文字吻合且通過用詞限制時，才採用重聽的候選詞。這些判斷可能受話題轉換影響，請核對重要內容。無須另下載模型。
+  - 精確模式會挑選部分有歧義的連接詞、問答交界與附近多次出現的詞，讓同一個 Qwen 模型用兩種切法重聽。重聽結果與前後用詞一致才修正。開啟「擴大短回應重聽」時，還會對部分停頓改變切點，檢查短回應與實際重複。這會增加重聽時間。請回聽重要的承諾與答覆。
+  - 精確模式會比對同一份錄音反覆出現的英文拼法。若 Qwen 寫成中文音譯，而 Apple 語音在相同位置辨認出英文，會用錄音別處已出現的英文詞提示 Qwen，從兩個切點複核。只有兩次都符合左右文時才換字。相近人名仍可能混淆，請核對原音和正確拼法。詞彙只用於本次工作，不另外建立詞庫。
+  - 精確模式的中文（台灣）會在校對後統一口語「喔」和「計畫」的寫法。這是書寫調整，沒有增加聽到的內容。
+  - 繁中精確模式會依前後文區分「紀錄」與「記錄」等同音字。部分歧義還需有 Apple 語音和同場詞彙佐證。可能判斷錯誤，請核對重要用詞。
+  - 精確模式只輸出逐字稿與時間軸，保留原檔名。Apple Intelligence 只能從兩個已有的候選詞中選擇。程式先核對字數、每個字的注音和聲調，讀音不確定就保留原詞。候選詞交換順序後，模型兩次都選同一詞才能改。模型不能增刪文字、改語氣、另作潤飾或摘要。語音辨識器仍可根據錄音重聽漏字。
+  - 本機測試版的繁中精確模式分辨出兩位以上講者時，會檢查停頓和時間偏長的字。兩個切點都聽到相同的「嗯」類回應，或都聽到「OK」，且附近未出現同一回應，才嘗試補字。「嗯」還需要檢出低頻人聲重新起音。自動補回的短回應另列為未知講者，請核對原音，不能據此判斷誰同意了什麼。
+  - 精確模式會檢查錄音開頭。若 Apple 在第一個對齊詞前辨識出額外詞彙，Qwen 另取兩種長度重聽。兩次都以同一個詞和相同的後四字開頭才補回，並依 Apple 的時間切出起始詞。限時長超過 14 秒、兩個引擎都可用的錄音。
+  - 分辨出兩位以上講者時，若語氣詞和前一字占用的時間偏長，會在原音取兩個範圍重聽。前後各兩字都能定位，中間同一串字也辨認兩次，才嘗試補回部分短語。遇到「嗯嗯」或「OK OK」等重複回應，另核對重複次數與前後文。可能誤認，重要內容請回聽。這些比對不交給文字模型生成。
+  - 「擴大短回應重聽」預設關閉，開啟後會另查重複語句、其他短回應和音訊分段交界。跨界重聽會取三段音訊，至少兩段都出現相同的短回應與前後文時才補上。命令列測試可設定 `LISVO_RECOVER_REPLIES=1`。
+  - 繁中精確模式辨識出兩位以上講者時，會對較安靜的停頓做弱音檢查。先降低低頻雜音，再對音量偏低但仍有人聲跡象的部分調整增益，最多約 12 分貝。只有三個切點都聽到「OK」且附近未出現時才補回。這些回應請核對原音。
+  - 本機測試版可在精確模式開啟分辨講者後，勾選「分離重疊語音」。分離後還會用不同切點強化較小的人聲，核對兩條音軌與原稿的位置，插話無法確認身分時會另列為未知講者。預設關閉，啟用後會增加轉錄時間。詳見[分離模型和限制](Tools/overlap/README.md)。
+  - 標準和精確限中文（台灣）。首次使用會從 Hugging Face 下載同一份約 2.2 GB 的 Qwen 模型並驗證檔案。之後在本機處理。實際效果受錄音品質影響，雙模型不保證更準。
+  - 舊版的 Whisper 偏好會回到快速，自動偵測語言會回到中文（台灣）。已匯出的 JSON 保留原辨識器名稱。
+- **對講者**
+  - 快速使用 Apple 的片語時間。精確會把 Apple 時間對齊 Qwen，未對上的字依相鄰位置估算。標準只使用估計時間。這三種模式在轉錄後補上講者，發言重疊和長停頓可能讓分界偏移。
 - **分講者**：FluidAudio 的離線 VBx 流程（pyannote 分段＋WeSpeaker 聲紋），跑在 Neural Engine。可自動判斷人數、指定人數或關閉。分講者失敗時會提示，轉錄照常繼續，結果不標講者。
 - **講者改名**：轉錄完成後，「講者」列列出每位講者，點一下就能改名。按「儲存」後會更新原資料夾的檔案，並顯示已儲存的檔案數。你自己改過或移走的檔案會略過。寫入失敗時可以直接重試。兩位講者改成同一個名字就會合併。
 - **認出講者**（選用）：改名時勾「記住這個人的聲音」，之後轉錄會比對聲紋。
@@ -30,9 +47,9 @@ and shows live captions with translation, all on your Mac.
     跨錄音互比時，0.64～0.80 之間幾乎沒有落點。比對時，同名聲紋取最高分。第一名至少 0.75，且比第二個名字高至少 0.10，才直接標名。最高分達 0.67 但未達直接標名條件時只提示。跨錄音的結果沒有逐一人工核對，
     換麥克風、多人搶話時仍可能認錯，請看一眼再用。
 - **中文字形修正**（中文（台灣），自動）：Mac 內建辨識常把「只是」「上面」「回到」「系統」「注意」轉成「隻是」「上麵」「迴到」「係統」「註意」，「帳號」寫成「賬號」，
-  精準模式的簡轉繁也會把「了解」「干擾」轉成「瞭解」「乾擾」。Lisvo 用字庫判斷哪個寫法能和前後字組成常用的詞，換成那個；
-  組不成詞的不動（「一隻貓」「吃麵」照舊）。不用 AI，快速、精準模式與即時字幕都會做，不必開 Apple Intelligence。
-- **AI 潤飾**（選用）：潤飾版另存，原文與時間軸不變。
+  模型輸出的簡轉繁也會把「了解」「干擾」轉成「瞭解」「乾擾」。Lisvo 用字庫判斷哪個寫法能和前後字組成常用的詞，換成那個；
+  組不成詞的不動（「一隻貓」「吃麵」照舊）。不用 AI，各轉錄模式與即時字幕都會做，不必開 Apple Intelligence。
+- **AI 潤飾**（快速、標準模式選用）：潤飾版另存，原文與時間軸不變。
   - 選「中文（台灣）」且字庫載入成功時，修同音錯字（「成機」→「成績」、「認針」→「認真」）。程式用字庫依讀音列出讀音相同或相近的整句，
     Mac 內建模型（Foundation Models）只回答哪一句最通順，正反兩種順序各問一次；兩次都選字庫排第一的那句才改。
     改法偏保守：只換字庫裡常用的詞，字庫沒收的行業用語與三字以下的短句不動，所以有些錯字會留著。
@@ -40,9 +57,9 @@ and shows live captions with translation, all on your Mac.
     模型順手改了字的地方，前後都不插標點。模型大量刪字、加字或拒答時，那段保留原文。
     口頭禪用規則處理：刪掉單獨成句或前後都是標點的「嗯」「呃」（接在問句後面的保留），同一個字連續三次以上收成一個（笑聲、疊字詞例外）。
     模型不改寫句子，所以不會把口語改成書面語，也不會補字或刪字。
-  - 其他語言、選「自動偵測」或字庫載入失敗時，Mac 內建模型直接潤飾整段，可能改動措辭。要用字庫修正台灣華語，請明確選「中文（台灣）」。
+  - 其他語言或字庫載入失敗時，Mac 內建模型直接潤飾整段，可能改動措辭。要用字庫修正台灣華語，請明確選「中文（台灣）」。
 - **點句播放**：點逐字稿任何一句，只播那一句的原始音檔，播到句尾自動停；那句會標底色。空白鍵暫停／繼續，播完再按會重播同一句。右鍵可拷貝該句。
-- **邊轉邊看**：辨識出來的句子即時顯示。精準模式一開始就帶講者；快速模式的講者等分講者完成後補上。
+- **邊轉邊看**：辨識出來的句子即時顯示。分講者完成後補上講者名稱。
 - **即時字幕**：即時轉成字幕顯示在浮動視窗。「來源」選聽哪裡的聲音：
   - 電腦聲音：Mac 正在播放的聲音（網頁、線上會議、任何 App；不含 Lisvo 自己的播放）。第一次使用要允許「螢幕與系統錄音」。
   - 麥克風：現場演講、面對面談話。用「系統設定 → 聲音 → 輸入」選的麥克風，中途接上或拔掉耳機會自動改接新裝置。第一次使用要允許「麥克風」。
@@ -104,7 +121,7 @@ iOS 版本不同，選項名稱可能略有差異。
 每次轉錄在輸出資料夾下建立一個子資料夾「日期 時間-主旨」，例如「2026-12-23 1405-新產品上市時程與分工討論」，
 時間是開始轉錄的時間。日期在前，Finder 依名稱排序就是依時間排序。裡面的檔案用同一個名稱開頭，單獨搬走也看得出是哪一場。
 
-主旨用內容摘要：轉好後交給 Mac 內建的 Foundation Models，把逐字稿概括成一句 10～15 字的中文（其他語言 3～8 個英文字），
+精確模式沿用原檔名，不做摘要。快速和標準模式的主旨用內容摘要，轉好後交給 Mac 內建的 Foundation Models，把逐字稿概括成一句 10～15 字的中文（其他語言 3～8 個英文字），
 錄音檔名看不出內容時比較好找。逐字稿太長時平均抽樣約 1,500 字送給模型。
 Apple Intelligence 沒開、語言不支援或模型沒給出合用的標題時，沿用原錄音檔名（即時字幕則用「即時字幕」），主視窗會提示原因。
 原錄音檔名一律記在 JSON 的 `sourceFileName`。下表的「檔名」指「日期 時間-主旨」。
@@ -115,7 +132,7 @@ Apple Intelligence 沒開、語言不支援或模型沒給出合用的標題時�
 | `檔名_時間軸.txt` | 每句一行：`[00:01:23] 講者 1：……` |
 | `檔名_maxqda.txt` | 與 aTrain 相同的 MAXQDA 匯入格式 |
 | `檔名.srt`、`檔名.vtt` | 字幕檔，含講者 |
-| `檔名.json` | 每句的文字、起訖時間與講者資料。快速模式另保留辨識器提供的片語時間，精準模式未啟用逐字時間 |
+| `檔名.json` | 每句的文字、起訖時間與講者資料。快速模式保留 Apple 的片語時間，標準和精確模式的字詞時間包含估算值 |
 | `檔名_潤飾.txt` | AI 潤飾產生結果時才有。模型無法使用時會提示並略過 |
 
 純文字看不出語氣，AI 解讀時容易把玩笑或客套當真。除 SRT 外，匯出檔都附上這段說明：
@@ -174,7 +191,7 @@ Lisvo 沒有經過 Apple 公證（notarization）。公證要先加入 Apple 付
 - 只支援 Apple 晶片的 Mac、macOS 26 以上（見「系統需求」）。
 - 0.1.2 以前的版本每次更新，macOS 都會當成新的 App，「螢幕與系統錄音」與「麥克風」權限要重新允許。之後的版本改用固定憑證簽署，
   換過去時要再允許一次。用 zip 更新時，上面的打開步驟可能要再做一次。
-- 精準模式第一次使用會下載 Whisper 模型，分講者第一次使用會下載分講者模型，都要連網。
+- 分講者第一次使用會連網下載分講者模型。
 - 第三方套件的授權全文放在 App 裡：在 `Lisvo.app` 按右鍵「顯示套件內容」，位置是 `Contents/Resources/Licenses`。
 
 ### 檢查更新
@@ -183,10 +200,11 @@ App 內可從主視窗右下角「檢查更新」按鈕或選單列「聽字 > �
 
 ## 開發
 
-需要 Xcode 26 以上（macOS 26 SDK）。
+需要 Xcode 26 以上（macOS 26 SDK）。封裝辨識器使用 Apple 晶片及 Homebrew Python 3.14，執行 App 不需要自行安裝 Python。
 
 ```bash
-# 組成 build/Lisvo.app
+# 組成 build/Lisvo.app，含 scripts/build-qwen.sh 的本機辨識器
+# 若只建置命令列工具，請先單獨執行 scripts/build-qwen.sh。
 scripts/build-app.sh
 
 # 組成發佈用的 build/Lisvo-版本.zip（上傳到 GitHub Releases）
@@ -199,7 +217,8 @@ test_directory="$(mktemp -d)" && LISVO_INSTALL_DIR="$test_directory" scripts/ins
 scripts/make-icon.sh
 
 # 命令列測試：和 App 走同一套流程
-swift run transcriber-cli 音檔.m4a --mode accurate --lang zhTW --speakers auto --polish
+# --mode fast / standard / precise
+swift run transcriber-cli 音檔.m4a --mode precise --lang zhTW --speakers auto
 
 # 模擬即時字幕：照真實速度一段一段送進辨識器，印出暫定與定案文字和延遲（加 --bilingual 同時跑英文辨識器；加 --draft 資料夾 會邊說邊寫草稿，中途強制結束可測試救回）
 swift run transcriber-cli 音檔.m4a --live --speed 1
@@ -214,7 +233,7 @@ swift run transcriber-cli --voices 錄音1.m4a 錄音2.m4a
 
 模型存放位置：
 
-- Whisper：`~/Library/Application Support/Lisvo/Models/Whisper`
+- Qwen 台灣版共用模型放在 `~/Library/Application Support/Lisvo/Models/Qwen` 的版本子目錄
 - 分講者：`~/Library/Application Support/Lisvo/Models/Diarization`
 - 記住的聲音（不是模型，已加密）：`~/Library/Application Support/Lisvo/Voices/voices.json`
 - 即時字幕草稿（不是模型，存檔後就刪除）：`~/Library/Application Support/Lisvo/Drafts`
@@ -233,15 +252,14 @@ swift run transcriber-cli --voices 錄音1.m4a 錄音2.m4a
 
 ## 第三方元件
 
-除了中文字庫，都不放在本專案裡：套件由 Swift Package Manager 建置時下載，模型由 App 第一次使用時下載。
+建置時由 Swift Package Manager 與 Python 套件管理工具取得依賴。App 隨附本機辨識器及其授權檔。模型在首次使用時下載。
 
 | 元件 | 用途 | 授權 |
 |---|---|---|
-| [WhisperKit](https://github.com/argmaxinc/argmax-oss-swift) | 精準模式的 Whisper 執行環境 | MIT |
-| [Whisper large-v3-turbo（Core ML 版）](https://huggingface.co/argmaxinc/whisperkit-coreml) | 精準模式的辨識模型，原始模型為 OpenAI Whisper | MIT |
+| [Maxkuo Qwen3-ASR-1.7B-zh-TW-mlx-q8](https://huggingface.co/Maxkuo/Qwen3-ASR-1.7B-zh-TW-mlx-q8) | 台灣華語模型，使用原始 8 位元檔案 | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
+| [mlx-qwen3-asr](https://github.com/moona3k/mlx-qwen3-asr) | 本機辨識器 | Apache 2.0 |
 | [FluidAudio](https://github.com/FluidInference/FluidAudio) | 分講者流程 | Apache 2.0 |
 | [speaker-diarization-coreml](https://huggingface.co/FluidInference/speaker-diarization-coreml) | 分講者模型，由 [pyannote/speaker-diarization-community-1](https://huggingface.co/pyannote/speaker-diarization-community-1) 轉換 | CC BY 4.0 |
-| [swift-argument-parser](https://github.com/apple/swift-argument-parser) | WhisperKit 的相依套件 | Apache 2.0 |
 | [知音注音輸入法](https://github.com/Archcross/attune)的字庫（隨附於 `Sources/TranscriberCore/Resources/Lexicon`） | 中文字形修正與同音字挑選。詞庫衍生自[小麥注音輸入法](https://github.com/openvanilla/McBopomofo)（MIT）；部分詞頻與前後詞搭配由 [PTT 中文語料](https://github.com/zake7749/Gossiping-Chinese-Corpus)（Apache 2.0）與 [twngrams](https://huggingface.co/datasets/taiwan-corpora/twngrams)（CC0）統計，不含語料原文 | MIT |
 
 分講者方法出自 pyannote 分段（Plaquet & Bredin, 2023）、WeSpeaker 聲紋（Wang et al., 2023）與 VBx 分群（Landini et al., 2022）。

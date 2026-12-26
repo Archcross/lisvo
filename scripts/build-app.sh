@@ -10,6 +10,7 @@ ROOT="${0:A:h:h}"
 cd "$ROOT"
 
 CONFIG="${1:-release}"
+"$ROOT/scripts/build-qwen.sh"
 swift build -c "$CONFIG" --product TranscriberApp
 BIN_DIR="$(swift build -c "$CONFIG" --show-bin-path)"
 
@@ -25,21 +26,37 @@ for lproj in "$ROOT/Resources"/*.lproj(N); do
   cp -R "$lproj" "$APP/Contents/Resources/"
 done
 
+if [[ "${LISVO_PREVIEW:-0}" == 1 ]]; then
+  plutil -replace CFBundleIdentifier -string com.archcross.transcriber.preview15 "$APP/Contents/Info.plist"
+  plutil -replace CFBundleName -string "Lisvo Preview 0.2.14" "$APP/Contents/Info.plist"
+  plutil -replace CFBundleDisplayName -string "Lisvo Preview 0.2.14" "$APP/Contents/Info.plist"
+  sed -i '' 's/"聽字"/"聽字測試版 0.2.14"/g' "$APP/Contents/Resources/zh-Hant.lproj/InfoPlist.strings"
+fi
 # 授權檔放進 Resources/Licenses：App 裡編進了第三方套件的程式碼，散布 App 時要附上它們的授權全文。
 # 套件原始碼在 SwiftPM 的 .build/checkouts；少了任何一份就停下來，不打包缺授權檔的 App。
 CHECKOUTS="$ROOT/.build/checkouts"
 LICENSES="$APP/Contents/Resources/Licenses"
 mkdir -p "$LICENSES"
+if [[ "${LISVO_PREVIEW:-0}" == 1 && -n "${LISVO_OVERLAP_MODEL:-}" ]]; then
+  cp "$LISVO_OVERLAP_MODEL" "$APP/Contents/Resources/MossFormer2.npz"
+  cp "$ROOT/Tools/overlap/NOTICE.md" "$LICENSES/MossFormer2-NOTICE.md"
+  cp "$ROOT/LICENSE" "$LICENSES/MossFormer2-LICENSE"
+fi
 for pair in \
   "$ROOT/LICENSE:Lisvo-LICENSE" \
   "$ROOT/NOTICE:Lisvo-NOTICE" \
-  "$CHECKOUTS/argmax-oss-swift/LICENSE:WhisperKit-LICENSE" \
-  "$CHECKOUTS/argmax-oss-swift/NOTICES:WhisperKit-NOTICES" \
   "$CHECKOUTS/FluidAudio/LICENSE:FluidAudio-LICENSE" \
-  "$CHECKOUTS/swift-argument-parser/LICENSE.txt:swift-argument-parser-LICENSE" \
   "$ROOT/Sources/TranscriberCore/Resources/Lexicon/Attune-LICENSE.txt:Attune-LICENSE" \
   "$ROOT/Sources/TranscriberCore/Resources/Lexicon/README.md:Attune-Lexicon-README.md"; do
   cp "${pair%%:*}" "$LICENSES/${pair##*:}"
+done
+# 辨識器和 Python 執行環境一併安裝，模型仍由使用者在首次轉錄時取得。
+cp -R "$ROOT/build/helper/LisvoQwen" "$APP/Contents/Resources/"
+QWEN_LICENSES="$LICENSES/LisvoQwen"
+"$ROOT/build/mlx-env/bin/python" Tools/licenses.py "$QWEN_LICENSES"
+for pair in python@3.14:LICENSE openssl@3:LICENSE.txt xz:COPYING mpdecimal:COPYRIGHT.txt zstd:LICENSE; do
+  dep="${pair%%:*}"
+  cp "$(brew --prefix "$dep")/${pair##*:}" "$QWEN_LICENSES/$dep.txt"
 done
 # FluidAudio 內含的其他套件授權（含子資料夾），整個資料夾照原樣複製。
 cp -R "$CHECKOUTS/FluidAudio/ThirdPartyLicenses" "$LICENSES/FluidAudio-ThirdParty"

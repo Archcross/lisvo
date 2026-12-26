@@ -1,6 +1,6 @@
 import Foundation
 
-/// 一個帶時間的字詞或片語。Apple 辨識給的是片語，Whisper 給的是字詞或單一漢字。
+/// 一個帶時間的字詞或片語。Apple 辨識給的是片語，Qwen 的時間由切段估算。
 public struct TimedWord: Codable, Sendable, Hashable {
     public var text: String
     public var start: Double
@@ -49,20 +49,47 @@ public struct SpeakerTurn: Codable, Sendable, Hashable {
 public enum EngineKind: String, Codable, Sendable, CaseIterable, Identifiable {
     /// Mac 內建語音辨識（SpeechTranscriber）。
     case fast
-    /// WhisperKit（Whisper large-v3-turbo）。
+    case standard
+    case precise
+    /// 僅供舊逐字稿保留來源，不接受新的轉錄工作。
     case accurate
+
+    public static let allCases: [Self] = [.fast, .standard, .precise]
+
+    public init?(mode: String) {
+        guard let value = Self(rawValue: mode), Self.allCases.contains(value) else { return nil }
+        self = value
+    }
+
+    public static func restoredMode(_ saved: String?, fallback: Self) -> Self {
+        // 舊模式有多語需求，回到快速可沿用指定語言，也不會自動下載模型。
+        if saved == Self.accurate.rawValue { return .fast }
+        return saved.flatMap(Self.init(mode:)) ?? fallback
+    }
 
     public var id: String { rawValue }
 
     public var displayName: String {
         switch self {
         case .fast: "快速"
-        case .accurate: "精準"
+        case .standard: "標準"
+        case .precise: "精確"
+        case .accurate: "Whisper"
         }
     }
 }
 
-/// 使用者選的語言。快速模式需要明確的地區語言；精準模式可以自動偵測。
+extension EngineKind {
+    public var languages: [TranscriptionLanguage] {
+        switch self {
+        case .standard, .precise: [.zhTW]
+        case .fast: TranscriptionLanguage.allCases.filter { $0 != .auto }
+        case .accurate: []
+        }
+    }
+}
+
+/// 使用者選的語言。保留 auto 供舊檔解碼。
 public enum TranscriptionLanguage: String, Codable, Sendable, CaseIterable, Identifiable {
     case auto
     case zhTW
@@ -96,8 +123,8 @@ public enum TranscriptionLanguage: String, Codable, Sendable, CaseIterable, Iden
         }
     }
 
-    /// Whisper 的語言代碼。nil 代表交給模型自動偵測。
-    public var whisperCode: String? {
+    /// 匯出的語言代碼。
+    public var languageCode: String? {
         switch self {
         case .auto: nil
         case .zhTW: "zh"
@@ -108,7 +135,7 @@ public enum TranscriptionLanguage: String, Codable, Sendable, CaseIterable, Iden
         }
     }
 
-    /// Whisper 中文常輸出簡體字，選了繁體中文時要再轉一次。
+    /// 中文和粵語的顯示字形。
     public var wantsTraditionalChinese: Bool {
         self == .zhTW || self == .yue
     }

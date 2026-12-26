@@ -184,47 +184,6 @@ import Testing
     }
 }
 
-@Suite struct WhisperRegionTests {
-    @Test func mergesSameSpeakerAndPadsIntoSilenceOnly() {
-        let turns = [
-            SpeakerTurn(speaker: "講者 1", start: 1.0, end: 3.0),
-            SpeakerTurn(speaker: "講者 1", start: 3.5, end: 5.0),  // 間隔 0.5 秒，併入上一段
-            SpeakerTurn(speaker: "講者 2", start: 5.1, end: 8.0),  // 和前一段只隔 0.1 秒
-            SpeakerTurn(speaker: "講者 1", start: 8.0, end: 8.2),  // 0.2 秒且和下一段隔 1.3 秒：不送
-            SpeakerTurn(speaker: "講者 1", start: 9.5, end: 9.95),
-        ]
-        let regions = WhisperEngine.regions(from: turns, duration: 10)
-        let expected = [
-            AudioRegion(start: 0.8, end: 5.1, speaker: "講者 1"),
-            AudioRegion(start: 5.0, end: 8.2, speaker: "講者 2"),
-            AudioRegion(start: 9.3, end: 10, speaker: "講者 1"),
-        ]
-        #expect(regions.count == expected.count)
-        for (actual, wanted) in zip(regions, expected) {
-            #expect(actual.speaker == wanted.speaker)
-            #expect(abs(actual.start - wanted.start) < 1e-9)
-            #expect(abs(actual.end - wanted.end) < 1e-9)
-        }
-    }
-
-    @Test func sameSpeakerTurnsCloseTogetherAreMergedBeforeDroppingShortOnes() {
-        let turns = [
-            SpeakerTurn(speaker: "講者 1", start: 8.0, end: 8.2),
-            SpeakerTurn(speaker: "講者 1", start: 9.0, end: 9.95),
-        ]
-        let regions = WhisperEngine.regions(from: turns, duration: 10)
-        #expect(regions.count == 1)
-        #expect(abs(regions[0].start - 7.8) < 1e-9)
-        #expect(regions[0].end == 10)
-    }
-
-    @Test func slicesWithinBounds() {
-        let samples = [Float](repeating: 0, count: 16_000)
-        #expect(WhisperEngine.slice(samples, region: AudioRegion(start: 0.5, end: 2, speaker: nil)).count == 8_000)
-        #expect(WhisperEngine.slice(samples, region: AudioRegion(start: 2, end: 3, speaker: nil)).isEmpty)
-    }
-}
-
 @Suite struct PipelineTests {
     @Test func uniqueFolderAddsCounterWhenTaken() throws {
         let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -402,18 +361,9 @@ import Testing
 
 @Suite struct ModelLocationTests {
     @Test func allModelsLiveUnderLisvoFolder() {
-        #expect(ModelLocations.whisper.path.hasSuffix("Application Support/Lisvo/Models/Whisper"))
         #expect(ModelLocations.diarization.path.hasSuffix("Application Support/Lisvo/Models/Diarization"))
-        #expect(WhisperModelStore.modelsDirectory == ModelLocations.whisper)
     }
 
-    @Test func whisperMarkerStoresPathRelativeToModelsFolder() {
-        let inside = WhisperModelStore.modelsDirectory
-            .appendingPathComponent("models/argmaxinc/whisperkit-coreml/openai_whisper-large-v3-v20240930")
-        #expect(WhisperModelStore.relativePath(of: inside) == "models/argmaxinc/whisperkit-coreml/openai_whisper-large-v3-v20240930")
-        // 不在模型資料夾裡時保留完整路徑，讀回來時才找得到。
-        #expect(WhisperModelStore.relativePath(of: URL(fileURLWithPath: "/tmp/whisper")) == "/tmp/whisper")
-    }
 }
 
 @Suite struct InboxTests {

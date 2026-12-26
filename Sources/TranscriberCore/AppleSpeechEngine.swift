@@ -23,14 +23,10 @@ public enum AppleSpeechEngineError: LocalizedError {
 public struct AppleSpeechEngine: SpeechEngine {
     public init() {}
 
-    /// Apple 辨識的片語時間準確，先轉整個檔案再用時間對講者即可，文字也能最早出現。
-    public var transcribesPerSpeakerTurn: Bool { false }
-
     public func transcribe(
         audio: URL,
         duration: Double,
         language: TranscriptionLanguage,
-        speakerTurns: [SpeakerTurn]?,
         onEvent: @escaping @Sendable (EngineEvent) -> Void
     ) async throws -> EngineResult {
         let (transcriber, locale) = try await Self.makeTranscriber(

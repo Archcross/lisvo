@@ -126,7 +126,7 @@ public enum FillerCleanup {
 /// - 模型大量刪字、截斷、加字或拒答：整段丟掉、保留原文。判斷條件見 acceptableLetterRatio、minimumMatchedRatio。
 public enum PunctuationRestorer {
     /// 原文已經有標點的段落不送模型：每這麼多字少於一個標點才補。
-    /// 實測精準模式每千字約 106 個標點（約 9 字一個），快速模式約 30 個（約 33 字一個）。
+    /// 實測 Whisper 每千字約 106 個標點（約 9 字一個），快速模式約 30 個（約 33 字一個）。
     static let sparsePunctuationCharacters = 15
     /// 少於這個字數的片段不補。
     static let minimumLength = 8

@@ -5,13 +5,14 @@ public enum EngineEvent: Sendable {
     case status(String)
     /// 0...1
     case progress(Double)
-    /// 新辨識出來的句子。精準模式會分段平行處理，所以句子不一定照時間順序到達。
+    /// 新辨識出來的句子。
     case segments([TranscriptSegment])
 }
 
 public struct EngineResult: Sendable {
     public var segments: [TranscriptSegment]
     public var detectedLanguage: String?
+    var reviewBoundaries: [Double] = []
 
     public init(segments: [TranscriptSegment], detectedLanguage: String?) {
         self.segments = segments
@@ -20,18 +21,12 @@ public struct EngineResult: Sendable {
 }
 
 public protocol SpeechEngine: Sendable {
-    /// true 代表這個引擎要先拿到分講者結果，再按講者段落分別轉錄（回傳的句子已帶講者）。
-    /// false 代表先轉錄整個檔案，之後再用時間重疊對講者。
-    var transcribesPerSpeakerTurn: Bool { get }
-
     /// - Parameters:
     ///   - audio: 已經轉成 16 kHz 單聲道的 WAV。
-    ///   - speakerTurns: transcribesPerSpeakerTurn 為 true 且有開分講者時才會給。
     func transcribe(
         audio: URL,
         duration: Double,
         language: TranscriptionLanguage,
-        speakerTurns: [SpeakerTurn]?,
         onEvent: @escaping @Sendable (EngineEvent) -> Void
     ) async throws -> EngineResult
 }
@@ -57,7 +52,7 @@ enum TextCleanup {
         return result
     }
 
-    /// Whisper 中文常用半形「,?!:;」。緊鄰中文字的半形標點換成全形；
+    /// 緊鄰中文字的半形標點換成全形；
     /// 句點只在前面是中文字時才換，避免動到「3.2」這類數字。
     static func fullWidthPunctuation(_ text: String) -> String {
         let pairs: [(String, String)] = [(",", "，"), ("?", "？"), ("!", "！"), (":", "："), (";", "；")]
@@ -114,7 +109,7 @@ enum TextCleanup {
         return copy
     }
 
-    /// 選繁體中文時，把 Whisper 偶爾輸出的簡體字轉成繁體。只轉字形，不轉用語（「軟件」不會變「軟體」）。
+    /// 選繁體中文時，把簡體字轉成繁體。只轉字形，不轉用語（「軟件」不會變「軟體」）。
     static func toTraditional(_ text: String) -> String {
         text.applyingTransform(StringTransform("Hans-Hant"), reverse: false) ?? text
     }

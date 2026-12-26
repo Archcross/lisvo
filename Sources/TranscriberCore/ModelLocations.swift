@@ -9,11 +9,6 @@ public enum ModelLocations {
             .appendingPathComponent("Lisvo/Models", isDirectory: true)
     }
 
-    /// 精準模式的 Whisper 模型。
-    public static var whisper: URL {
-        root.appendingPathComponent("Whisper", isDirectory: true)
-    }
-
     /// 分講者模型。FluidAudio 會在底下再建一層 `speaker-diarization`。
     public static var diarization: URL {
         root.appendingPathComponent("Diarization", isDirectory: true)

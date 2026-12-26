@@ -4,7 +4,10 @@ Copyright 2026 ArchCross
 本專案以 Apache License 2.0 授權，全文見 LICENSE。
 本授權不包含把「Lisvo」「聽字」名稱與 App 圖示當作商標使用的權利（Apache License 2.0 第 6 條）。
 
-第三方套件與模型由 Swift Package Manager 或 App 執行時從原處取得，不隨本專案散布；
+App 內含 Swift 依賴與本機 Qwen 辨識器。隨附授權見 Contents/Resources/Licenses。
+Maxkuo 的 Qwen3-ASR-1.7B-zh-TW-mlx-q8 模型由使用者首次使用時下載，未修改權重。
+https://huggingface.co/Maxkuo/Qwen3-ASR-1.7B-zh-TW-mlx-q8
+https://creativecommons.org/licenses/by-sa/4.0/
 來源與授權見 README.md「第三方元件」。
 
 本專案隨附中文字庫資料（Sources/TranscriberCore/Resources/Lexicon），取自知音注音輸入法

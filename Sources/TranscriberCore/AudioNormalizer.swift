@@ -15,7 +15,7 @@ public enum AudioNormalizerError: LocalizedError {
 }
 
 /// 把任何音檔或影片的聲音轉成 16 kHz 單聲道 WAV。
-/// 三個模型（Apple 辨識、Whisper、分講者）都讀同一份轉好的檔案，格式差異只在這裡處理一次。
+/// 語音辨識和分講者都讀同一份轉好的檔案，格式差異只在這裡處理一次。
 public enum AudioNormalizer {
     public static let sampleRate: Double = 16_000
 

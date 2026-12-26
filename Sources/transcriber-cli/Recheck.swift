@@ -8,6 +8,7 @@ import TranscriberCore
 func runRecheck(file: URL, mode: String) async throws {
     let data = try Data(contentsOf: file)
     var transcript = try JSONDecoder().decode(Transcript.self, from: data)
+    if transcript.engine == .precise && mode != "forms" { throw CocoaError(.featureUnsupported) }
     let started = Date()
     switch mode {
     case "forms":

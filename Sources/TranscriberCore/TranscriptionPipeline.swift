@@ -6,13 +6,18 @@ public struct JobSettings: Sendable {
     public var speakerDetection: Bool
     /// nil 代表自動判斷人數。
     public var speakerCount: Int?
+    public var separateOverlap: Bool
+    /// Include experimental repetitions and cross-boundary replies.
+    public var recoverReplies: Bool
     public var polish: Bool
     public var outputDirectory: URL
 
-    public init(engine: EngineKind, language: TranscriptionLanguage, speakerDetection: Bool, speakerCount: Int?, polish: Bool, outputDirectory: URL) {
+    public init(engine: EngineKind, language: TranscriptionLanguage, speakerDetection: Bool, speakerCount: Int?, polish: Bool, outputDirectory: URL, separateOverlap: Bool = false, recoverReplies: Bool = false) {
         self.engine = engine
         self.language = language
         self.speakerDetection = speakerDetection
+        self.separateOverlap = separateOverlap
+        self.recoverReplies = recoverReplies
         self.speakerCount = speakerCount
         self.polish = polish
         self.outputDirectory = outputDirectory
@@ -72,6 +77,7 @@ public enum TranscriptionPipeline {
         settings: JobSettings,
         onEvent: @escaping @Sendable (PipelineEvent) -> Void
     ) async throws -> PipelineResult {
+        guard settings.engine != .accurate else { throw CocoaError(.featureUnsupported) }
         let started = Date()
 
         // 長錄音可能跑很久，期間不讓 Mac 進入睡眠。
@@ -110,26 +116,20 @@ public enum TranscriptionPipeline {
         do {
             let engine: any SpeechEngine = switch settings.engine {
             case .fast: AppleSpeechEngine()
-            case .accurate: WhisperEngine()
+            case .standard, .precise:
+                PrecisionEngine(compare: settings.engine == .precise, notice: { onEvent(.notice($0)) })
+            case .accurate: throw CocoaError(.featureUnsupported)
             }
-            // 精準模式要先拿到分講者結果才能開始；快速模式先轉錄，之後再對講者。
-            var speakers: Diarization?
-            if engine.transcribesPerSpeakerTurn, let diarization {
-                onEvent(.stage(.transcription, "等待分辨講者完成"))
-                speakers = try await awaitDiarization(diarization, onEvent: onEvent)
-            }
-
             let result = try await engine.transcribe(
                 audio: audio.url,
                 duration: audio.duration,
-                language: settings.language,
-                speakerTurns: speakers?.turns
+                language: settings.language
             ) { event in
                 switch event {
                 case .status(let text): onEvent(.stage(.transcription, text))
                 case .progress(let value): onEvent(.progress(.transcription, value))
                 case .segments(let segments):
-                    // 即時顯示也套用中文排版；自動偵測語言時要等結果出來才知道，先不處理。
+                    // 即時顯示也套用中文排版。
                     let tidied = segments.map { segment in
                         var copy = segment
                         copy.text = TextCleanup.tidy(segment.text, chinese: settings.language.wantsTraditionalChinese)
@@ -140,7 +140,8 @@ public enum TranscriptionPipeline {
             }
 
             var segments = result.segments
-            if !engine.transcribesPerSpeakerTurn, let diarization {
+            var speakers: Diarization?
+            if let diarization {
                 onEvent(.stage(.transcription, "等待分辨講者完成"))
                 speakers = try await awaitDiarization(diarization, onEvent: onEvent)
                 if let speakers { segments = SpeakerAssigner.assign(turns: speakers.turns, to: segments) }
@@ -154,6 +155,57 @@ public enum TranscriptionPipeline {
                 return copy.text.isEmpty ? nil : copy
             }
 
+            if settings.engine == .precise, settings.language == .zhTW || settings.recoverReplies,
+               let turns = speakers?.turns, Set(turns.map(\.speaker)).count >= 2 {
+                let gaps = ReplyRecovery.plan(segments, boundaries: result.reviewBoundaries, focused: !settings.recoverReplies)
+                do {
+                    let replies = try await ReplyWorker.recognize(gaps, audio: audio.url) {
+                        onEvent(.stage(.transcription, $0))
+                    }
+                    let count = ReplyRecovery.merge(replies, gaps: gaps, into: &segments)
+                    onEvent(.stage(.transcription, "短回應檢查完成，補回 \(count) 處"))
+                } catch {
+                    try Task.checkCancellation()
+                    onEvent(.notice("短回應重聽失敗，已保留原辨識結果。"))
+                }
+            }
+            try Task.checkCancellation()
+            // Compare separated voices with the transcript *after* gap recovery,
+            // so a quiet reply cannot be inserted a second time.
+            if settings.separateOverlap, settings.engine == .precise, speakers != nil, let model = OverlapWorker.model {
+                do {
+                    let windows = try await OverlapWorker.recognize(audio: audio.url, model: model) {
+                        onEvent(.stage(.transcription, $0))
+                    }
+                    try Task.checkCancellation()
+                    let endings = OverlapRecovery.merge(windows, into: &segments)
+                    let count = endings + InterjectionRecovery.merge(windows, into: &segments)
+                    onEvent(.stage(.transcription, "重疊語音檢查完成，補回 \(count) 處"))
+                } catch {
+                    try Task.checkCancellation()
+                    onEvent(.notice("重疊語音分離失敗，已保留原辨識結果。"))
+                }
+            }
+            try Task.checkCancellation()
+            if settings.engine == .precise, settings.language == .zhTW,
+               case .available = Polisher.availability(for: settings.language, detectedLanguage: result.detectedLanguage) {
+                do {
+                    let review = try await SemanticReview.run(segments, using: AppleSemanticJudge()) {
+                        onEvent(.stage(.transcription, $0))
+                    }
+                    try Task.checkCancellation()
+                    segments = review.segments
+                    onEvent(.stage(.transcription, "同音詞校對完成，核對 \(review.checked) 處，修正 \(review.changes.count) 處"))
+                } catch {
+                    try Task.checkCancellation()
+                    if error is CancellationError { throw error }
+                    onEvent(.notice("Apple Intelligence 同音詞校對中斷，已保留校對前的逐字稿。"))
+                }
+            }
+            try Task.checkCancellation()
+            if settings.engine == .precise, settings.language == .zhTW {
+                TaiwanTranscriptSpelling.apply(to: &segments)
+            }
             let transcript = Transcript(
                 sourceFileName: input.lastPathComponent,
                 engine: settings.engine,
@@ -195,10 +247,17 @@ public enum TranscriptionPipeline {
         onEvent: @Sendable (PipelineEvent) -> Void
     ) async throws -> PipelineResult {
         var transcript = original
+        if original.engine == .precise { transcript.polished = nil }
         transcript.processingSeconds = Date().timeIntervalSince(started)
         let originalFolder = uniqueFolder(in: outputDirectory, title: originalName, date: started)
         let savedOriginal = try PipelineResult(saving: transcript, to: originalFolder)
         onEvent(.originalSaved(transcript))
+
+        // 精確模式只輸出原稿，沿用原檔名。即使讀到舊的潤飾偏好也不送交生成模型。
+        if original.engine == .precise {
+            onEvent(.transcriptReady(savedOriginal.transcript))
+            return savedOriginal
+        }
 
         if let polish {
             do {

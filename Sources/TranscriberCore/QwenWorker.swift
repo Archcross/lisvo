@@ -32,9 +32,12 @@ struct QwenWorker: Sendable {
         let end: Double
 
         var term: String?
+        /// 使用者自填的常用詞。只供辨識器參考，是否採用由 VocabularyReview 決定。
+        var vocabulary: String?
 
-        init(start: Double, end: Double, term: String? = nil) {
+        init(start: Double, end: Double, term: String? = nil, vocabulary: String? = nil) {
             self.term = term
+            self.vocabulary = vocabulary
             self.start = start
             self.end = end
         }

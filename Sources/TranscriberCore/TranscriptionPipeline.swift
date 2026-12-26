@@ -9,10 +9,13 @@ public struct JobSettings: Sendable {
     public var separateOverlap: Bool
     /// Include experimental repetitions and cross-boundary replies.
     public var recoverReplies: Bool
+    /// 使用者自填的人名、部門與術語。只有繁中精確模式使用。
+    public var vocabulary: Vocabulary
     public var polish: Bool
     public var outputDirectory: URL
 
-    public init(engine: EngineKind, language: TranscriptionLanguage, speakerDetection: Bool, speakerCount: Int?, polish: Bool, outputDirectory: URL, separateOverlap: Bool = false, recoverReplies: Bool = false) {
+    public init(engine: EngineKind, language: TranscriptionLanguage, speakerDetection: Bool, speakerCount: Int?, polish: Bool, outputDirectory: URL, separateOverlap: Bool = false, recoverReplies: Bool = false, vocabulary: Vocabulary = Vocabulary()) {
+        self.vocabulary = vocabulary
         self.engine = engine
         self.language = language
         self.speakerDetection = speakerDetection
@@ -117,7 +120,8 @@ public enum TranscriptionPipeline {
             let engine: any SpeechEngine = switch settings.engine {
             case .fast: AppleSpeechEngine()
             case .standard, .precise:
-                PrecisionEngine(compare: settings.engine == .precise, notice: { onEvent(.notice($0)) })
+                PrecisionEngine(compare: settings.engine == .precise, notice: { onEvent(.notice($0)) },
+                                vocabulary: settings.vocabulary)
             case .accurate: throw CocoaError(.featureUnsupported)
             }
             let result = try await engine.transcribe(

@@ -57,7 +57,7 @@ def main(model, audio, plan=None):
     a = samples(audio)
     session = Session(model=str(Path(model).resolve(strict=True)), dtype=mx.float16)
 
-    def recognize(start, end, term=""):
+    def recognize(start, end, term="", vocabulary=""):
         block = a[start:end].astype(np.float32)
         if a.dtype.kind == "i":
             block /= 32768
@@ -66,7 +66,7 @@ def main(model, audio, plan=None):
             # Only the dedicated vocabulary pass receives a recording-local term.
             if term:
                 block = np.pad(block * (0.86 / np.max(np.abs(block))), (2400, 3200))
-            result = session.transcribe(block, language="Chinese", context=term)
+            result = session.transcribe(block, language="Chinese", context=term or vocabulary)
             if result.truncated and plan is not None:
                 # One response per request. A partial decode is not a vote.
                 print(json.dumps(dict(start=start / RATE, end=end / RATE, text="")), flush=True)
@@ -85,13 +85,17 @@ def main(model, audio, plan=None):
         with open(plan, encoding="utf8") as f:
             for item in json.load(f):
                 start, end = round(item["start"] * RATE), round(item["end"] * RATE)
-                if not (0 <= start < end <= len(a) and end - start <= 14 * RATE):
+                if not (0 <= start < end <= len(a)
+                        and end - start <= (40 if item.get("vocabulary") else 14) * RATE):
                     raise ValueError("Invalid review interval")
-                term = item.get("term", "")
+                vocabulary = item.get("vocabulary") or ""
+                if not isinstance(vocabulary, str) or len(vocabulary) > 1200:
+                    raise ValueError("Invalid vocabulary")
+                term = item.get("term") or ""
                 if term and not (isinstance(term, str) and 4 <= len(term) <= 20
                                  and term.isascii() and term.isalpha()):
                     raise ValueError("Invalid review term")
-                recognize(start, end, term)
+                recognize(start, end, term, vocabulary)
         return
     for start, end in regions(a):
         recognize(start, end)

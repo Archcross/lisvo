@@ -78,6 +78,10 @@ final class AppModel {
     var polish: Bool {
         didSet { UserDefaults.standard.set(polish, forKey: Keys.polish) }
     }
+    /// 精確模式的常用詞原文，只存在這台 Mac 的偏好設定。
+    var vocabularyText: String {
+        didSet { UserDefaults.standard.set(vocabularyText, forKey: Keys.vocabulary) }
+    }
     /// 即時字幕要聽的語言（影片或會議裡說的話）。和檔案轉錄的語言分開記：
     /// Apple 即時辨識不能自動偵測語言，共用同一個選單時，看英文影片很容易忘了切換，結果用中文模型聽英文。
     var liveSource: TranscriptionLanguage {
@@ -234,6 +238,7 @@ final class AppModel {
         static let language = "language"
         static let speakers = "speakerChoice"
         static let polish = "polish"
+        static let vocabulary = "vocabulary"
         static let liveTranslation = "liveTranslation"
         static let liveSource = "liveSource"
         static let liveAudio = "liveAudio"
@@ -254,6 +259,7 @@ final class AppModel {
         language = defaults.string(forKey: Keys.language).flatMap(TranscriptionLanguage.init(rawValue:)) ?? .zhTW
         speakerChoice = defaults.object(forKey: Keys.speakers) as? Int ?? SpeakerChoice.auto
         polish = defaults.bool(forKey: Keys.polish)
+        vocabularyText = defaults.string(forKey: Keys.vocabulary) ?? ""
         var source = defaults.string(forKey: Keys.liveSource).flatMap(TranscriptionLanguage.init(rawValue:)) ?? .zhTW
         if source == .auto { source = .zhTW }
         let savedTranslation = defaults.string(forKey: Keys.liveTranslation).flatMap(TranslationTarget.init(rawValue:)) ?? .off
@@ -423,7 +429,8 @@ final class AppModel {
             polish: mode != .precise && polish,
             outputDirectory: activeOutputDirectory,
             separateOverlap: hasOverlapModel && separateOverlap,
-            recoverReplies: recoverReplies
+            recoverReplies: recoverReplies,
+            vocabulary: Vocabulary(vocabularyText)
         )
 
         phase = .running

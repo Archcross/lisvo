@@ -4,6 +4,7 @@ import Foundation
 struct PrecisionEngine: SpeechEngine {
     let compare: Bool
     let notice: @Sendable (String) -> Void
+    var vocabulary = Vocabulary()
 
     func transcribe(audio: URL, duration: Double, language: TranscriptionLanguage,
                     onEvent: @escaping @Sendable (EngineEvent) -> Void) async throws -> EngineResult {
@@ -130,6 +131,20 @@ struct PrecisionEngine: SpeechEngine {
             }
         }
         let corrections = review.corrections(replays: Array(confirmations.prefix(review.requests.count)))
+        var vocabularyClips: [QwenWorker.Chunk] = []
+        var vocabularyCount = 0
+        if compare, !vocabulary.terms.isEmpty, let recheck {
+            onEvent(.status("用常用詞重聽"))
+            do {
+                let windows = chunks.map { QwenWorker.Window(start: $0.start, end: $0.end, vocabulary: vocabulary.prompt) }
+                let result = try await recheck(windows)
+                if result.count == chunks.count { vocabularyClips = result }
+            } catch {
+                try Task.checkCancellation()
+                if error is CancellationError { throw error }
+                notice("常用詞重聽失敗，已保留其他辨識結果。")
+            }
+        }
         if compare { onEvent(.status("核對用詞差異")) }
         for (i, chunk) in chunks.enumerated() {
             try Task.checkCancellation()
@@ -208,6 +223,9 @@ struct PrecisionEngine: SpeechEngine {
             for (term, range) in termRequests[i] ?? [] where range.upperBound <= confirmations.count {
                 if term.apply(Array(confirmations[range]), to: &lines) { termCount += 1 }
             }
+            if i < vocabularyClips.count {
+                vocabularyCount += VocabularyReview.apply(vocabularyClips[i].text, vocabulary: vocabulary, to: &lines)
+            }
             if i == 0, let opening, opening.apply(Array(confirmations.suffix(2)), to: &lines) {
                 notice("開頭兩次重聽與 Apple 語音一致，已補回起始詞。")
             }
@@ -230,6 +248,7 @@ struct PrecisionEngine: SpeechEngine {
         if cutWindows > 0 && !confirmations.isEmpty {
             notice("多切點重聽新增 \(cutWindows) 段，修正 \(cutCount) 處。")
         }
+        if vocabularyCount > 0 { notice("依常用詞重聽並修正 \(vocabularyCount) 處。") }
         if termCount > 0 { notice("已依本次錄音的英文拼法複核並修正 \(termCount) 處。") }
         var result = EngineResult(segments: output, detectedLanguage: "zh")
         if compare { result.reviewBoundaries = chunks.dropFirst().map(\.start) }

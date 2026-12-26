@@ -4,7 +4,7 @@ import TranscriberCore
 
 // 命令列測試工具：跑和 App 完全相同的流程，用來驗證核心邏輯與量測速度。
 // 用法：transcriber-cli <音檔> [--mode fast|standard|precise] [--lang zhTW|yue|en|ja|ko]
-//       [--speakers auto|N|off] [--polish] [--out 資料夾]
+//       [--speakers auto|N|off] [--polish] [--vocabulary 詞彙檔] [--out 資料夾]
 //       transcriber-cli <音檔> --live [--speed 倍速] [--lang …] [--bilingual]   模擬即時字幕：照時間一段一段送進辨識器
 //       （--bilingual：同時跑英文辨識器，中英夾雜用）
 //       （--draft 資料夾：和 App 一樣邊說邊寫草稿，中途強制結束可以測試救回）
@@ -25,10 +25,11 @@ struct Options {
     var bilingual = false
     var draftDirectory: URL?
     var recheck: String?
+    var vocabulary = Vocabulary()
 }
 
 func usage() -> Never {
-    FileHandle.standardError.write(Data("用法：transcriber-cli <音檔> [--mode fast|standard|precise] [--lang zhTW|yue|en|ja|ko] [--speakers auto|N|off] [--polish] [--out 資料夾]\n       transcriber-cli <音檔> --live [--speed 倍速] [--lang zhTW|yue|en|ja|ko] [--bilingual]\n".utf8))
+    FileHandle.standardError.write(Data("用法：transcriber-cli <音檔> [--mode fast|standard|precise] [--lang zhTW|yue|en|ja|ko] [--speakers auto|N|off] [--polish] [--vocabulary 詞彙檔] [--out 資料夾]\n       transcriber-cli <音檔> --live [--speed 倍速] [--lang zhTW|yue|en|ja|ko] [--bilingual]\n".utf8))
     exit(2)
 }
 
@@ -70,6 +71,9 @@ func parse() -> Options {
             options.bilingual = true
         case "--draft":
             options.draftDirectory = URL(fileURLWithPath: value(), isDirectory: true)
+        case "--vocabulary":
+            guard let text = try? String(contentsOf: URL(fileURLWithPath: value()), encoding: .utf8) else { usage() }
+            options.vocabulary = Vocabulary(text)
         case "--recheck":
             options.recheck = value()
         case "--speed":
@@ -184,7 +188,8 @@ let settings = JobSettings(
     polish: options.polish,
     outputDirectory: options.output,
     separateOverlap: ProcessInfo.processInfo.environment["LISVO_OVERLAP_MODEL"] != nil,
-    recoverReplies: ProcessInfo.processInfo.environment["LISVO_RECOVER_REPLIES"] == "1"
+    recoverReplies: ProcessInfo.processInfo.environment["LISVO_RECOVER_REPLIES"] == "1",
+    vocabulary: options.vocabulary
 )
 
 let started = Date()

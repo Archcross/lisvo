@@ -61,28 +61,6 @@ import Testing
         #expect(!String(decoding:data,as:UTF8.self).contains("term"))
     }
 
-    @Test func acrossCutsRequiresTwoVotesAndBothAnchors() {
-        let a = "找到資料，對，然後", b = "資料，然後", c = "資料對然後呢"
-        #expect(ReplyRecovery.crossBoundary([a,b,c],left:"資料",right:"然後") == "對")
-        #expect(ReplyRecovery.crossBoundary([a,b,b],left:"資料",right:"然後") == nil)
-        #expect(ReplyRecovery.crossBoundary([a,b,c],left:"資料",right:"接著") == nil)
-        #expect(ReplyRecovery.crossBoundary([a,b],left:"資料",right:"然後") == nil)
-        #expect(ReplyRecovery.crossBoundary(["討論OK那我","討論ok那我",""],left:"討論",right:"那我") == "OK")
-    }
-
-    @Test func acrossCutsDoesNotAttributeConsentOrMoveFollowingWord() throws {
-        var lines = [TranscriptSegment(start:1,end:1.5,text:"資料。",speaker:"A",words:[TimedWord(text:"資料。",start:1,end:1.5)]),
-                     TranscriptSegment(start:2,end:3,text:"然後",speaker:"B",words:[TimedWord(text:"然後",start:2,end:3)])]
-        let input = lines
-        let reply = ReplyRecovery.Reading(index:0,total:1,text:"",context:"",across:["資料對然後","資料對然後",""])
-        #expect(ReplyRecovery.merge([reply],gaps:ReplyRecovery.plan(lines),into:&lines) == 0)
-        let gaps = ReplyRecovery.plan(lines,boundaries:[2])
-        #expect(ReplyRecovery.merge([reply],gaps:gaps,into:&lines) == 1)
-        #expect(lines.map(\.speaker) == ["A",nil,"B"])
-        #expect(lines[0] == input[0] && lines[2] == input[1])
-        #expect(lines[1].start == 1.5 && lines[1].end == 2)
-    }
-
     @Test func localSpellingLeavesWordTimesAndLexicalUsesIntact() {
         let text = "哦，計劃有變哦。吟哦，哦哦。"
         let words = text.enumerated().map { TimedWord(text:String($1),start:Double($0),end:Double($0+1)) }

@@ -32,8 +32,7 @@ enum ReplyWorker {
                       row.total <= gaps.count, row.total > values.count, row.total == (values.first?.total ?? row.total)
                 else { throw QwenError.recognition }
                 values.append(ReplyRecovery.Reading(index: row.index, total: row.total,
-                    text: TextCleanup.toTraditional(row.text), context: TextCleanup.toTraditional(row.context), extended: row.extended,
-                    across: row.across?.map { TextCleanup.toTraditional($0) },
+                    text: TextCleanup.toTraditional(row.text), context: TextCleanup.toTraditional(row.context),
                     bridge: row.bridge?.map { TextCleanup.toTraditional($0) }))
                 if values.count == 1 || values.count % 5 == 0 || values.count == row.total {
                     status("重聽短回應（\(values.count)/\(row.total)）")

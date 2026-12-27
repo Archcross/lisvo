@@ -253,14 +253,10 @@ struct ContentView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if model.task == .transcribe && model.mode == .precise
-                && model.speakerChoice != SpeakerChoice.off {
+                && model.speakerChoice != SpeakerChoice.off && model.hasOverlapModel {
                 HStack(spacing: 18) {
-                    Toggle("擴大短回應重聽", isOn: $model.recoverReplies)
-                        .help("繁中精確模式分辨出兩人以上時，會自動重聽「嗯」和「OK」。勾選後也會檢查重複語句和分段交界。")
-                    if model.hasOverlapModel {
-                        Toggle("分離重疊語音", isOn: $model.separateOverlap)
-                            .help("分離兩人同時說話的片段，強化較小的人聲再重聽。插話可能標為未知講者，請核對原音。")
-                    }
+                    Toggle("分離重疊語音", isOn: $model.separateOverlap)
+                        .help("分離兩人同時說話的片段，強化較小的人聲再重聽。插話可能標為未知講者，請核對原音。")
                     Text("實驗功能，會增加轉錄時間").foregroundStyle(.secondary)
                 }
                 .toggleStyle(.checkbox)

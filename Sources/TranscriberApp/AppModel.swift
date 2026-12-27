@@ -71,7 +71,6 @@ final class AppModel {
     }
     let hasOverlapModel = Bundle.main.url(forResource: "MossFormer2", withExtension: "npz") != nil
     var separateOverlap = false
-    var recoverReplies = false
     var speakerChoice: Int {
         didSet { UserDefaults.standard.set(speakerChoice, forKey: Keys.speakers) }
     }
@@ -433,7 +432,6 @@ final class AppModel {
             polish: mode != .precise && polish,
             outputDirectory: activeOutputDirectory,
             separateOverlap: hasOverlapModel && separateOverlap,
-            recoverReplies: recoverReplies,
             vocabulary: Vocabulary(vocabularyText)
         )
 

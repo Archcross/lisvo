@@ -7,20 +7,17 @@ public struct JobSettings: Sendable {
     /// nil 代表自動判斷人數。
     public var speakerCount: Int?
     public var separateOverlap: Bool
-    /// Include experimental repetitions and cross-boundary replies.
-    public var recoverReplies: Bool
     /// 使用者自填的人名、部門與術語。只有繁中精確模式使用。
     public var vocabulary: Vocabulary
     public var polish: Bool
     public var outputDirectory: URL
 
-    public init(engine: EngineKind, language: TranscriptionLanguage, speakerDetection: Bool, speakerCount: Int?, polish: Bool, outputDirectory: URL, separateOverlap: Bool = false, recoverReplies: Bool = false, vocabulary: Vocabulary = Vocabulary()) {
+    public init(engine: EngineKind, language: TranscriptionLanguage, speakerDetection: Bool, speakerCount: Int?, polish: Bool, outputDirectory: URL, separateOverlap: Bool = false, vocabulary: Vocabulary = Vocabulary()) {
         self.vocabulary = vocabulary
         self.engine = engine
         self.language = language
         self.speakerDetection = speakerDetection
         self.separateOverlap = separateOverlap
-        self.recoverReplies = recoverReplies
         self.speakerCount = speakerCount
         self.polish = polish
         self.outputDirectory = outputDirectory
@@ -167,9 +164,9 @@ public enum TranscriptionPipeline {
                 return copy.text.isEmpty ? nil : copy
             }
 
-            if settings.engine == .precise, settings.language == .zhTW || settings.recoverReplies,
+            if settings.engine == .precise, settings.language == .zhTW,
                let turns = speakers?.turns, Set(turns.map(\.speaker)).count >= 2 {
-                let gaps = ReplyRecovery.plan(segments, boundaries: result.reviewBoundaries, focused: !settings.recoverReplies)
+                let gaps = ReplyRecovery.plan(segments)
                 do {
                     let replies = try await ReplyWorker.recognize(gaps, audio: audio.url) {
                         onEvent(.stage(.transcription, $0))

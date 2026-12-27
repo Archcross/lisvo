@@ -12,7 +12,6 @@ public enum EngineEvent: Sendable {
 public struct EngineResult: Sendable {
     public var segments: [TranscriptSegment]
     public var detectedLanguage: String?
-    var reviewBoundaries: [Double] = []
 
     public init(segments: [TranscriptSegment], detectedLanguage: String?) {
         self.segments = segments

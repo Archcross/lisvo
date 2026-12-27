@@ -250,8 +250,6 @@ struct PrecisionEngine: SpeechEngine {
         }
         if vocabularyCount > 0 { notice("依常用詞重聽並修正 \(vocabularyCount) 處。") }
         if termCount > 0 { notice("已依本次錄音的英文拼法複核並修正 \(termCount) 處。") }
-        var result = EngineResult(segments: output, detectedLanguage: "zh")
-        if compare { result.reviewBoundaries = chunks.dropFirst().map(\.start) }
-        return result
+        return EngineResult(segments: output, detectedLanguage: "zh")
     }
 }

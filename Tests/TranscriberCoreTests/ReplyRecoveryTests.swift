@@ -10,20 +10,13 @@ import Testing
                           words: [TimedWord(text: word, start: start, end: end)])
     }
 
-    @Test func expandedRepliesAreOffByDefault() {
-        let settings = JobSettings(engine: .precise, language: .zhTW, speakerDetection: true, speakerCount: 2,
-                                   polish: false, outputDirectory: URL(filePath: "/tmp"))
-        #expect(!settings.recoverReplies)
-    }
-
-    @Test func focusedRecoveryLimitsContentAndKeepsSpeakerUnknown() throws {
+    @Test func recoveryLimitsContentAndKeepsSpeakerUnknown() {
         let input = [sample("可以。", 1, 1.2, "A"), sample("接下來", 1.52, 1.82, "B")]
-        let gaps = ReplyRecovery.plan(input, focused: true)
-        let gap = try #require(gaps.first)
-        #expect(gap.focused && gap.boundary == nil)
+        let gaps = ReplyRecovery.plan(input)
+        #expect(gaps.count == 1)
         for text in ["好", "OK。", "同意", "嗯", "OK"] {
             var segments = input
-            let response = Reading(index: 0, total: 1, text: text, context: text, extended: true)
+            let response = Reading(index: 0, total: 1, text: text, context: text)
             let count = ReplyRecovery.merge([response], gaps: gaps, into: &segments)
             if ["嗯", "OK"].contains(text) {
                 #expect(count == 1 && segments[1].speaker == nil)
@@ -44,7 +37,7 @@ import Testing
         #expect(ReplyRecovery.merge([response, response], gaps: gaps, into: &segments) == 1)
         #expect(segments.map(\.text) == ["說完。", "OK", "接著"])
         #expect(segments[0] == input[0] && segments[2] == input[1])
-        #expect(segments[1].speaker == "B" && segments[1].start == 1.2 && segments[1].end == 2)
+        #expect(segments[1].speaker == nil && segments[1].start == 1.2 && segments[1].end == 2)
     }
 
     @Test func repairsStretchedWordAndSplitsWithoutLosingContent() throws {
@@ -73,13 +66,5 @@ import Testing
             #expect(!ReplyRecovery.accepts(Reading(index: 0,total: 1,text: reply,context: ""),
                                            left: left.lowercased(), right: right))
         }
-    }
-
-    @Test func repeatedContentMustBeHeardTwiceInContext() {
-        let a = Reading(index: 0, total: 1, text: "明天", context: "明天明天再說")
-        let b = Reading(index: 0, total: 1, text: "明天", context: "明天再說")
-        #expect(ReplyRecovery.accepts(a, left: "說明天", right: "再說"))
-        #expect(!ReplyRecovery.accepts(a, left: "明天明天", right: "再說"))
-        #expect(!ReplyRecovery.accepts(b, left: "說明天", right: "再說"))
     }
 }

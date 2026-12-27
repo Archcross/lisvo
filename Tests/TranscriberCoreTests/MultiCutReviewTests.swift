@@ -4,7 +4,6 @@ import Testing
 
 @Suite struct MultiCutReviewTests {
     typealias Clip = QwenWorker.Chunk
-    typealias Reading = ReplyRecovery.Reading
 
     private func chunk(_ text: String, start: Double = 0) -> Clip {
         Clip(start: start, end: start+24, text: text)
@@ -64,35 +63,5 @@ import Testing
         }
         #expect(try await run("請告訴我，好，接著要") == "請告訴我？好接著要怎麼做。")
         #expect(try await run("請告訴我，好，別人要") == draft.text)
-    }
-
-    @Test func repeatedRepliesRequireBothCopiesPlusTheExistingWord() {
-        func check(_ text: String, _ context: String, _ left: String) -> Bool {
-            ReplyRecovery.accepts(Reading(index: 0,total: 1,text: text,context: context,extended: true),
-                                  left: left, right: "那就這樣")
-        }
-        #expect(check("了解了解","了解了解了解那就","好了解"))
-        #expect(!check("了解了解","了解了解那就","好了解"))
-        #expect(!check("了解了解","了解了解了解那就","了解了解"))
-        #expect(!check("不行不行","不行不行不行那就","不行"))
-        #expect(!check("好","好","知道好"))
-        #expect(!check("好","","知道"))
-    }
-
-    @Test func widerReplayStripsOnlyAnExactRightAnchor() {
-        func merge(_ context: String) -> [String] {
-            let words = [TimedWord(text: "事情。",start: 0,end: 1),
-                         TimedWord(text: "哦，",start: 1,end: 1.8),
-                         TimedWord(text: "對",start: 1.8,end: 2)]
-            var segments = [TranscriptSegment(start: 0,end: 2,text: "事情。哦，對",words: words)]
-            let gaps = ReplyRecovery.plan(segments)
-            let reading = Reading(index: 0,total: 1,text: context,context: context,extended: true)
-            _ = ReplyRecovery.merge([reading],gaps: gaps,into: &segments)
-            return segments.map(\.text)
-        }
-        #expect(merge("所以呢哦對") == ["事情。","所以呢","哦，對"])
-        #expect(merge("所以呢哦好") == ["事情。哦，對"])
-        #expect(merge("所以沒有哦對") == ["事情。哦，對"])
-        #expect(merge("所以十萬哦對") == ["事情。哦，對"])
     }
 }

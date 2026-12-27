@@ -188,7 +188,6 @@ let settings = JobSettings(
     polish: options.polish,
     outputDirectory: options.output,
     separateOverlap: ProcessInfo.processInfo.environment["LISVO_OVERLAP_MODEL"] != nil,
-    recoverReplies: ProcessInfo.processInfo.environment["LISVO_RECOVER_REPLIES"] == "1",
     vocabulary: options.vocabulary
 )
 

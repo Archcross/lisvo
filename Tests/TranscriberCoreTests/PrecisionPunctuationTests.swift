@@ -153,4 +153,76 @@ import Testing
         #expect(res.segments[0].text == "我們昨天針對資料庫索引，做完完整壓測之後。")
         #expect(res.segments[1].text == "發現查詢時間，從三秒縮短到零點二秒左右。")
     }
+
+    /// 指定位置給高信心標點，其他位置都不加標點。
+    private func marks(_ marks: [Int: Int] = [:]) -> StubPredictor {
+        StubPredictor { turns in
+            turns.map { turn in turn.indices.map { flatProb(marks[$0] ?? 1, value: 0.95) } }
+        }
+    }
+
+    @Test(arguments: [
+        ("成長了20%", "成長了20%。"),
+        ("成長了20%，明年再看", "成長了20%，明年再看。"),
+        ("我用C++，他用Go", "我用C++，他用Go。"),
+        ("他說「可以」，我就做", "他說「可以」，我就做。"),
+        ("這個……再看看", "這個……再看看。"),
+        ("版本3.5在10:30發布，共1,000份", "版本3.5在10:30發布，共1,000份。"),
+        ("真的嗎？！", "真的嗎？！"),
+    ])
+    func keepsSymbolsInOrder(input: String, expected: String) async throws {
+        let result = try await PrecisionPunctuation.run([makeSegment(input)], predictor: marks())
+        #expect(result.segments.map(\.text).joined() == expected)
+    }
+
+    @Test func insertsAroundSymbolsCorrectly() async throws {
+        func text(_ input: String, _ positions: [Int: Int]) async throws -> [String] {
+            let segment = TranscriptSegment(start: 0, end: 4, text: input, speaker: "講者 1",
+                                            words: [TimedWord(text: input, start: 0, end: 4)])
+            return try await PrecisionPunctuation.run([segment], predictor: marks(positions)).segments.map(\.text)
+        }
+        #expect(try await text("成長20%明年再看", [2: 3]) == ["成長20%。", "明年再看。"])
+        #expect(try await text("他說「可以」我就做", [1: 2, 3: 3]) == ["他說，「可以」。", "我就做。"])
+        #expect(try await text("他先走「好」是我說的", [2: 3]) == ["他先走。", "「好」是我說的。"])
+        #expect(try await text("先付$50再說", [1: 2]) == ["先付，$50再說。"])
+        // 「GPT-4」中間不能插標點。
+        #expect(try await text("我用GPT-4來做", [2: 2]) == ["我用GPT-4來做。"])
+    }
+
+    @Test func shortInterjectionDoesNotEndTheSentence() async throws {
+        let first = makeSegment("我們明天早上要先", speaker: "講者 1", start: 0)
+        let reply = makeSegment("嗯", speaker: "未知講者", start: 1.6)
+        let rest = makeSegment("把文件送出去", speaker: "講者 1", start: 1.8)
+        let result = try await PrecisionPunctuation.run([first, reply, rest], predictor: marks())
+        #expect(result.segments.map(\.text) == ["我們明天早上要先", "嗯。", "把文件送出去。"])
+        #expect(result.segments.map(\.speaker) == ["講者 1", "未知講者", "講者 1"])
+
+        // 對方說了完整的話，或原講者隔很久才開口，就照常結束。
+        let longReply = makeSegment("我覺得可以喔", speaker: "講者 2", start: 1.6)
+        let answered = try await PrecisionPunctuation.run([first, longReply, rest], predictor: marks())
+        #expect(answered.segments.first?.text == "我們明天早上要先。")
+        let later = makeSegment("把文件送出去", speaker: "講者 1", start: 9)
+        let paused = try await PrecisionPunctuation.run([first, reply, later], predictor: marks())
+        #expect(paused.segments.first?.text == "我們明天早上要先。")
+    }
+
+    @Test func overlappingSpeakersKeepTheirOwnTimes() async throws {
+        let input = [
+            makeSegment("我們明天早上要先開會", speaker: "講者 1", start: 0, step: 1),
+            makeSegment("好我已經知道了", speaker: "講者 2", start: 4, step: 0.2),
+        ]
+        let result = try await PrecisionPunctuation.run(input, predictor: marks())
+        #expect(result.segments.map(\.start) == input.map(\.start))
+        #expect(result.segments.map(\.end) == input.map(\.end))
+    }
+
+    @Test func splitsVeryLongSentenceWithoutChangingPunctuation() async throws {
+        let part = "這次專案的時間比較趕所以大家要先把手上的工作排好"
+        let input = (0..<4).map { makeSegment(part, start: Double($0) * 6) }
+        let result = try await PrecisionPunctuation.run(input, predictor: marks())
+        #expect(result.segments.count > 1)
+        #expect(result.segments.allSatisfy { $0.text.count <= 51 })
+        #expect(result.segments.map(\.text).joined().filter(\.isLetter) == String(repeating: part, count: 4))
+        #expect(result.segments.allSatisfy { $0.words.map(\.text).joined() == $0.text })
+    }
 }

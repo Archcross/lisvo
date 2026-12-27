@@ -25,6 +25,15 @@ public struct Vocabulary: Sendable, Equatable {
         ignored = items.count - accepted.count
     }
 
+    /// 把新詞加在最前面。超過數量上限時，先用最近加入的詞。已經有同一個詞就移到最前面，並採用新的寫法。
+    public static func adding(_ term: String, to text: String) -> String? {
+        guard Vocabulary(term).terms == [term] else { return nil }
+        let rest = text.components(separatedBy: CharacterSet(charactersIn: "、，,；;\t").union(.newlines))
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && key($0) != key(term) }
+        return ([term] + rest).joined(separator: "\n")
+    }
+
     var prompt: String { terms.joined(separator: "、") }
 
     static func isHan(_ c: Character) -> Bool { c >= "一" && c <= "鿿" }

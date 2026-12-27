@@ -69,6 +69,14 @@ public struct PipelineResult: Sendable {
         return skipped
     }
 
+    /// 修改一句並更新已匯出的檔案。存檔規則和講者改名相同：使用者自己改過或移走的檔案不動。
+    public mutating func correctSegment(_ id: UUID, to text: String) throws -> [String] {
+        guard let corrected = transcript.correctingSegment(id, to: text) else { throw CocoaError(.fileWriteUnknown) }
+        let skipped = try Exporter.update(corrected, baseName: baseName, files: &savedFiles)
+        if skipped.count < savedFiles.count { transcript = corrected }
+        return skipped
+    }
+
     /// 講者名稱 → 聲紋。只在記憶體裡，不寫進輸出檔。
     public var voiceprints: [String: Voiceprint] = [:]
 }

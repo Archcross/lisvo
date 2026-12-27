@@ -32,12 +32,12 @@ struct SettingsView: View {
                 TextEditor(text: $model.vocabularyText)
                     .font(.body)
                     .frame(height: 110)
-                    .accessibilityLabel("常用詞")
+                    .accessibilityLabel("我的詞庫")
             } header: {
-                Text("精確模式常用詞")
+                Text("我的詞庫（精確模式）")
             } footer: {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("填同事的英文名、部門名和專用術語，用換行或頓號分開。每個詞 2 到 20 個字，最多 \(Vocabulary.limit) 個。下次轉錄時會多聽一次錄音，只在聽起來相符時改成這些詞。詞彙只存在這台 Mac。")
+                    Text("放同事的英文名、部門名和專用術語，用換行或頓號分開。修改逐字稿時確認過的詞也會加到最前面。每個詞 2 到 20 個字，轉錄時使用前 \(Vocabulary.limit) 個。下次轉錄時會多聽一次錄音，只在聽起來相符時改成這些詞。詞彙只存在這台 Mac。")
                     if vocabulary.ignored > 0 {
                         Text("有 \(vocabulary.ignored) 個詞太長、太短、重複或超過數量，不會使用。").foregroundStyle(.orange)
                     } else if !vocabulary.terms.isEmpty {

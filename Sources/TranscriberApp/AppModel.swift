@@ -125,6 +125,10 @@ final class AppModel {
     /// 剛轉好的逐字稿，講者改名後用來更新已匯出的檔案。
     private var finishedResult: PipelineResult?
     private(set) var speakerSaveIssue: String?
+    /// 正在修改的那一句。草稿放在這裡，捲動畫面時不會消失。
+    var correction: SegmentDraft?
+    /// 剛改完、等使用者決定要不要加入詞庫的詞。
+    var termSuggestion: TermSuggestion?
     let vault = VoiceVault()
     private(set) var vaultIsEmpty = true
     private(set) var isIdentifying = false
@@ -486,10 +490,87 @@ final class AppModel {
         }
         job = nil
         finishInboxFile(newPhase)
-        guard let result, result.transcript.speakerDetection else { return }
+        guard let result else { return }
         finishedResult = result
+        guard result.transcript.speakerDetection else { return }
         // 手機傳來的檔案轉完時人可能不在電腦前，不主動跳驗證，留「辨認講者」按鈕。
         if canIdentify, !inputFromInbox { identifySpeakers() }
+    }
+
+    // MARK: - 修改逐字稿
+
+    struct SegmentDraft: Equatable {
+        let id: UUID
+        var text: String
+        var issue: String?
+    }
+
+    struct TermSuggestion: Equatable {
+        let id: UUID
+        var term: String
+        var issue: String?
+    }
+
+    /// 轉錄全部完成、檔案都存好後才能修改。即時字幕存檔後不保留檔案紀錄，所以不提供。
+    var canCorrect: Bool { finishedResult != nil && !isRunning && !isLive && correction == nil }
+
+    /// 詞庫建議的輸入框正在打字。只是顯示建議時，空白鍵仍可播放。
+    var isTypingTerm = false
+    var isEditingText: Bool { correction != nil || isTypingTerm }
+
+    func beginCorrection(_ segment: TranscriptSegment) {
+        guard canCorrect else { return }
+        termSuggestion = nil
+        correction = SegmentDraft(id: segment.id, text: segment.text)
+        play(segment)
+    }
+
+    func saveCorrection() {
+        guard let draft = correction, var result = finishedResult,
+              let old = result.transcript.segments.first(where: { $0.id == draft.id }) else { return }
+        let text = SegmentCorrection.clean(draft.text)
+        guard !text.isEmpty else {
+            correction?.issue = "內容不能是空的。"
+            return
+        }
+        guard text != old.text else {
+            correction = nil
+            return
+        }
+        let skipped: [String]
+        do {
+            skipped = try result.correctSegment(draft.id, to: text)
+        } catch {
+            // 前幾個檔案可能已寫入，保留它們的摘要，讓使用者可以接著重試。
+            finishedResult = result
+            correction?.issue = "沒有全部存好：\(error.localizedDescription) 請再按一次存檔。"
+            return
+        }
+        guard skipped.count < result.files.count else {
+            correction?.issue = "逐字稿檔案已修改或移走，沒有存檔。"
+            return
+        }
+        finishedResult = result
+        segments = result.transcript.segments
+        correction = nil
+        stageText = "已存檔"
+        if !skipped.isEmpty { showNotice("檔案已修改或移走，未更新：\(skipped.joined(separator: "、"))") }
+        if let term = SegmentCorrection.suggestedTerm(from: old.text, to: text),
+           !Vocabulary(vocabularyText).terms.contains(term) {
+            termSuggestion = TermSuggestion(id: draft.id, term: term)
+        }
+    }
+
+    func addSuggestedTerm() {
+        guard let suggestion = termSuggestion else { return }
+        let term = suggestion.term.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let updated = Vocabulary.adding(term, to: vocabularyText) else {
+            termSuggestion?.issue = "請填 2 到 20 個字的中文或英文詞。"
+            return
+        }
+        vocabularyText = updated
+        termSuggestion = nil
+        stageText = "已把「\(term)」加入我的詞庫"
     }
 
     // MARK: - 講者
@@ -516,6 +597,8 @@ final class AppModel {
 
     private func clearSpeakers() {
         finishedResult = nil
+        correction = nil
+        termSuggestion = nil
         speakerSaveIssue = nil
         speakerSuggestions = [:]
     }

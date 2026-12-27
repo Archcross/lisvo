@@ -223,7 +223,8 @@ struct ContentView: View {
         } else {
             Button(action: model.start) { actionLabel("開始轉錄") }
                 .buttonStyle(.glassProminent)
-                .keyboardShortcut(.defaultAction)
+                // 正在打字時，Return 要留給存檔，不能觸發重新轉錄。
+                .keyboardShortcut(model.isEditingText ? nil : .defaultAction)
                 .disabled(!model.canStart)
         }
     }
@@ -284,7 +285,7 @@ struct ContentView: View {
     private var statusBar: some View {
         HStack(spacing: 10) {
             if model.playback.isLoaded {
-                PlaybackControls(playback: model.playback)
+                PlaybackControls(playback: model.playback, usesSpaceKey: !model.isEditingText)
             }
             if model.currentInboxFile != nil {
                 Label("手機傳來", systemImage: "iphone")
@@ -388,6 +389,7 @@ extension View {
 }
 
 struct TranscriptList: View {
+    @Environment(AppModel.self) private var model
     let segments: [TranscriptSegment]
     let isFinal: Bool
     let isRunning: Bool
@@ -406,13 +408,13 @@ struct TranscriptList: View {
             let colors = SpeakerPalette.colors(for: segments)
             ScrollViewReader { proxy in
                 List(segments) { segment in
-                    SegmentRow(segment: segment, speakerColor: segment.speaker.flatMap { colors[$0] } ?? .secondary, isActive: segment.id == activeID)
+                    SegmentRow(segment: segment, speakerColor: segment.speaker.flatMap { colors[$0] } ?? .secondary, isActive: segment.id == activeID, onSelect: { onSelect(segment) })
                         .id(segment.id)
-                        .contentShape(Rectangle())
-                        // 點一下只播這一句，播到句尾自動停。
-                        .onTapGesture { onSelect(segment) }
                         .contextMenu {
                             Button("播放這句") { onSelect(segment) }
+                            if model.canCorrect {
+                                Button("修改這句") { model.beginCorrection(segment) }
+                            }
                             Button("拷貝這句") {
                                 NSPasteboard.general.clearContents()
                                 NSPasteboard.general.setString(segment.text, forType: .string)
@@ -486,36 +488,11 @@ struct TranscriptList: View {
     }
 }
 
-struct SegmentRow: View {
-    let segment: TranscriptSegment
-    let speakerColor: Color
-    let isActive: Bool
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(Exporter.clock(segment.start))
-                .font(.system(.callout, design: .monospaced))
-                .foregroundStyle(isActive ? Color.accentColor : Color(nsColor: .tertiaryLabelColor))
-            // 分講者完成後才補上講者。
-            if let speaker = segment.speaker {
-                Text(speaker)
-                    .font(.callout.weight(.medium))
-                    .foregroundStyle(speakerColor)
-                    .lineLimit(1)
-                    .frame(width: 56, alignment: .leading)
-                    .help(speaker)
-            }
-            // 不開文字選取：選取會吃掉點擊，點句子播放就失效。要拷貝用右鍵「拷貝這句」或匯出檔。
-            Text(segment.text)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(.vertical, 2)
-    }
-}
-
 /// 底部的播放／暫停與時間。空白鍵也能播放／暫停。
 struct PlaybackControls: View {
     let playback: AudioPlayback
+    /// 正在打字時，空白鍵要能輸入空白。
+    let usesSpaceKey: Bool
 
     var body: some View {
         HStack(spacing: 8) {
@@ -524,7 +501,7 @@ struct PlaybackControls: View {
                     .frame(width: 14)
             }
             .buttonStyle(.borderless)
-            .keyboardShortcut(.space, modifiers: [])
+            .keyboardShortcut(usesSpaceKey ? KeyboardShortcut(.space, modifiers: []) : nil)
             .help(playback.isPlaying ? "暫停（空白鍵）" : (playback.clip == nil ? "播放（空白鍵）；點逐字稿的某一句就只播那句" : "重播或繼續播這一句（空白鍵）"))
 
             Text("\(Exporter.clock(playback.currentTime)) / \(Exporter.clock(playback.duration))")

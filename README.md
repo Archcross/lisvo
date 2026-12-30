@@ -237,6 +237,9 @@ swift run transcriber-cli 逐字稿.json --recheck polish     # AI 潤飾（同�
 swift run transcriber-cli --voices 錄音1.m4a 錄音2.m4a
 ```
 
+測試：`swift test`。推送到 `main` 或開 Pull Request 時，GitHub Actions 會自動編譯、跑測試並檢查腳本語法（`.github/workflows/test.yml`）。
+自動測試不下載辨識模型，也不測準確度、錄音權限和畫面操作，這些發布前仍要在 Mac 上實測。
+
 模型存放位置：
 
 - Qwen 台灣版共用模型放在 `~/Library/Application Support/Lisvo/Models/Qwen` 的版本子目錄

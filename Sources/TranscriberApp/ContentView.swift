@@ -27,17 +27,17 @@ struct ContentView: View {
             return true
         } isTargeted: { isDropTargeted = $0 }
         // 即時翻譯的語言包還沒下載時，由這裡跳出系統的下載提示。
-        .translationTask(model.translationDownloadRequest) { session in
+        .translationTask(model.translation.downloadRequest) { session in
             await LiveTranslator.prepareDownload(LiveTranslator.SessionBox(session))
-            await model.translationDownloadFinished()
+            await model.translation.downloadFinished()
         }
         .sheet(isPresented: $model.isShowingVoices) { VoicesSheet() }
-        .sheet(item: $model.updateDialog) { state in
+        .sheet(item: Bindable(model.updates).dialog) { state in
             UpdateDialogView(
                 state: state,
-                onOpenRelease: { model.openReleasePage($0) },
-                onSkip: { model.skipUpdate($0) },
-                onClose: { model.updateDialog = nil }
+                onOpenRelease: { model.updates.openReleasePage($0) },
+                onSkip: { model.updates.skip($0) },
+                onClose: { model.updates.dialog = nil }
             )
         }
     }
@@ -74,15 +74,15 @@ struct ContentView: View {
     @ViewBuilder
     private var floatingRows: some View {
         let hasInfoRow = (model.task == .transcribe && model.inputURL != nil) || model.resultFolder != nil || !model.speakers.isEmpty
-        if model.availableUpdate != nil || hasInfoRow {
+        if model.updates.available != nil || hasInfoRow {
             GlassEffectContainer(spacing: 0) {
                 VStack(spacing: RowMetrics.gap) {
-                    if let release = model.availableUpdate {
+                    if let release = model.updates.available {
                         UpdateBannerRow(
                             release: release,
-                            onShowDetails: model.showAvailableUpdateDetails,
-                            onDownload: { model.openReleasePage(release.releaseURL) },
-                            onDismiss: model.dismissUpdateBanner
+                            onShowDetails: model.updates.showDetails,
+                            onDownload: { model.updates.openReleasePage(release.releaseURL) },
+                            onDismiss: model.updates.dismissBanner
                         )
                     }
                     if hasInfoRow { infoRow }
@@ -283,7 +283,7 @@ struct ContentView: View {
             if model.playback.isLoaded {
                 PlaybackControls(playback: model.playback, usesSpaceKey: !model.isEditingText)
             }
-            if model.currentInboxFile != nil {
+            if model.inbox.currentFile != nil {
                 Label("手機傳來", systemImage: "iphone")
                     .foregroundStyle(.secondary)
             }
@@ -315,12 +315,12 @@ struct ContentView: View {
             ForEach(model.notices, id: \.self) { notice in
                 Text(notice).foregroundStyle(.orange)
             }
-            if !model.inboxQueue.isEmpty {
-                Text("還有 \(model.inboxQueue.count) 個手機音檔待轉")
+            if !model.inbox.queue.isEmpty {
+                Text("還有 \(model.inbox.queue.count) 個手機音檔待轉")
                     .foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
-            if model.isCheckingUpdates {
+            if model.updates.isChecking {
                 HStack(spacing: 4) {
                     ProgressView()
                         .controlSize(.small)
@@ -329,13 +329,13 @@ struct ContentView: View {
                 }
             } else {
                 Button {
-                    model.checkForUpdates(manual: true)
+                    model.updates.check(manual: true)
                 } label: {
                     Label("檢查更新", systemImage: "arrow.triangle.2.circlepath")
                 }
                 .buttonStyle(.borderless)
                 .foregroundStyle(.secondary)
-                .help("目前版本 \(AppModel.currentAppVersion)，檢查 GitHub 是否有新版本")
+                .help("目前版本 \(UpdateModel.currentVersion)，檢查 GitHub 是否有新版本")
             }
         }
         .font(.callout)

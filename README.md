@@ -31,9 +31,10 @@ and shows live captions with translation, all on your Mac.
   - 精確模式會檢查錄音開頭。若 Apple 在第一個對齊詞前辨識出額外詞彙，Qwen 另取兩種長度重聽。兩次都以同一個詞和相同的後四字開頭才補回，並依 Apple 的時間切出起始詞。限時長超過 14 秒、兩個引擎都可用的錄音。
   - 分辨出兩位以上講者時，若語氣詞和前一字占用的時間偏長，會在原音取兩個範圍重聽。前後各兩字都能定位，中間同一串字也辨認兩次，才嘗試補回部分短語。遇到「嗯嗯」或「OK OK」等重複回應，另核對重複次數與前後文。可能誤認，重要內容請回聽。這些比對不交給文字模型生成。
   - 繁中精確模式辨識出兩位以上講者時，會對較安靜的停頓做弱音檢查。先降低低頻雜音，再對音量偏低但仍有人聲跡象的部分調整增益，最多約 12 分貝。只有三個切點都聽到「OK」且附近未出現時才補回。這些回應請核對原音。
-  - 精確模式開啟分辨講者後，可勾選「分離重疊語音」。分離後還會用不同切點強化較小的人聲，核對兩條音軌與原稿的位置，插話無法確認身分時會另列為未知講者。預設關閉，啟用後會增加轉錄時間。詳見[分離模型和限制](Tools/overlap/README.md)。
+  - 兩人同時說話時，較小聲的那一位可能漏字，請核對原音。分離重疊語音仍在實驗，正式版沒有這個功能，要自己建置測試版，做法見[分離模型和限制](Tools/overlap/README.md)。
   - 標準和精確限中文（台灣）。首次使用會從 Hugging Face 下載同一份約 2.2 GB 的 Qwen 模型並驗證檔案。之後在本機處理。實際效果受錄音品質影響，雙模型不保證更準。
   - 舊版的 Whisper 偏好會回到快速，自動偵測語言會回到中文（台灣）。已匯出的 JSON 保留原辨識器名稱。
+  - 舊版下載過的 Whisper 模型（約 1.5 GB）已經用不到。這台 Mac 還有的話，「設定」會列出佔用空間，按「刪除…」並確認後才會移除。
 - **修改逐字稿**
   - 檔案轉錄完成後，滑鼠移到某一句，句尾會出現修改按鈕。點了會播放那句，可以直接改字。按 Return 存檔，按 Esc 取消。點句子的文字仍是播放。
   - 存檔會一起更新這次匯出的所有檔案。你在別處改過或移走的檔案不會覆蓋，會列出檔名。潤飾版只在能確定位置時跟著改。
@@ -236,6 +237,9 @@ swift run transcriber-cli 逐字稿.json --recheck polish     # AI 潤飾（同�
 swift run transcriber-cli --voices 錄音1.m4a 錄音2.m4a
 ```
 
+測試：`swift test`。推送到 `main` 或開 Pull Request 時，GitHub Actions 會自動編譯、跑測試並檢查腳本語法（`.github/workflows/test.yml`）。
+自動測試不下載辨識模型，也不測準確度、錄音權限和畫面操作，這些發布前仍要在 Mac 上實測。
+
 模型存放位置：
 
 - Qwen 台灣版共用模型放在 `~/Library/Application Support/Lisvo/Models/Qwen` 的版本子目錄
@@ -253,7 +257,7 @@ swift run transcriber-cli --voices 錄音1.m4a 錄音2.m4a
 
 - `Sources/TranscriberCore`：音檔轉換、兩個辨識引擎、分講者、講者對應、聲紋比對與加密、中文校正（字形修正與同音字挑選）、潤飾、匯出、整體流程、即時字幕與即時翻譯、iPhone 收件
 - `Sources/TranscriberCore/Resources/Lexicon`：中文字庫（取自知音注音輸入法，見下方「第三方元件」）
-- `Sources/TranscriberApp`：SwiftUI 介面
+- `Sources/TranscriberApp`：SwiftUI 介面。`AppModel` 管主視窗狀態與檔案轉錄，字幕、修稿與講者在它的延伸檔；即時翻譯、iPhone 收件、更新檢查各有自己的類別
 - `Sources/transcriber-cli`：命令列測試工具
 
 ## 第三方元件

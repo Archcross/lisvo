@@ -24,10 +24,10 @@ struct TranscriberApp: App {
                 Button("關於聽字") { AboutPanel.show() }
             }
             CommandGroup(after: .appInfo) {
-                Button("檢查更新…") { model.checkForUpdates(manual: true) }
-                    .disabled(model.isCheckingUpdates)
+                Button("檢查更新…") { model.updates.check(manual: true) }
+                    .disabled(model.updates.isChecking)
                 Button("記住的聲音…") { model.isShowingVoices = true }
-                Toggle("啟動時自動檢查更新", isOn: Bindable(model).autoCheckUpdates)
+                Toggle("啟動時自動檢查更新", isOn: Bindable(model.updates).checksAutomatically)
             }
             // 不放在「新增」位置：macOS 開檔或重新啟動 App 時會自動觸發「新增」，會意外跳出選檔視窗。
             CommandGroup(replacing: .newItem) {}
@@ -36,8 +36,8 @@ struct TranscriberApp: App {
                     .keyboardShortcut("o")
                     .disabled(model.isRunning)
                 Button("打開逐字稿資料夾") { model.revealOutputDirectory() }
-                Button("打開 iCloud 收件資料夾") { model.revealInbox() }
-                    .disabled(model.inbox == nil)
+                Button("打開 iCloud 收件資料夾") { model.inbox.reveal() }
+                    .disabled(model.inbox.folders == nil)
                 Divider()
                 Button(model.isLive ? "停止即時字幕" : "開始即時字幕") { model.toggleLive() }
                     .keyboardShortcut("l", modifiers: [.command, .shift])

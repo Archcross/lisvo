@@ -77,7 +77,7 @@ struct SubtitleView: View {
 
     var body: some View {
         let source = model.subtitleSourceText
-        let translating = model.isTranslatingLive
+        let translating = model.translation.isActive
         ZStack(alignment: .topTrailing) {
             VStack(alignment: .leading, spacing: 6) {
                 if translating {
@@ -86,11 +86,11 @@ struct SubtitleView: View {
                         size: 18, weight: .medium, lines: 1,
                         color: .white.opacity(0.6)
                     )
-                    let translation = model.translationNotice.isEmpty ? model.liveTranslationText : model.translationNotice
+                    let translation = model.translation.notice.isEmpty ? model.translation.text : model.translation.notice
                     RollingText(
                         text: translation.isEmpty ? "（開始說話後出現譯文）" : translation,
                         size: 26, weight: .semibold, lines: 2,
-                        color: model.liveTranslationText.isEmpty ? .white.opacity(0.35) : Self.translationColor
+                        color: model.translation.text.isEmpty ? .white.opacity(0.35) : Self.translationColor
                     )
                 } else {
                     RollingText(

@@ -254,7 +254,7 @@ swift run transcriber-cli --voices 錄音1.m4a 錄音2.m4a
 
 - `Sources/TranscriberCore`：音檔轉換、兩個辨識引擎、分講者、講者對應、聲紋比對與加密、中文校正（字形修正與同音字挑選）、潤飾、匯出、整體流程、即時字幕與即時翻譯、iPhone 收件
 - `Sources/TranscriberCore/Resources/Lexicon`：中文字庫（取自知音注音輸入法，見下方「第三方元件」）
-- `Sources/TranscriberApp`：SwiftUI 介面
+- `Sources/TranscriberApp`：SwiftUI 介面。`AppModel` 管主視窗狀態與檔案轉錄，字幕、修稿與講者在它的延伸檔；即時翻譯、iPhone 收件、更新檢查各有自己的類別
 - `Sources/transcriber-cli`：命令列測試工具
 
 ## 第三方元件

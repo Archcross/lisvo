@@ -9,7 +9,8 @@ struct AppleSemanticJudge: SemanticJudge {
     func respond(_ instructions: String, to text: String, limit: Int) async throws -> String {
         let model = SystemLanguageModel(useCase: .general, guardrails: .permissiveContentTransformations)
         let session = LanguageModelSession(model: model, instructions: Instructions(instructions))
-        let options = GenerationOptions(samplingMode: .greedy, temperature: 0, maximumResponseTokens: limit)
+        // 舊名稱 sampling 在 Xcode 26 和 27 都能編譯；新名稱 samplingMode 只有 Xcode 27 認得。
+        let options = GenerationOptions(sampling: .greedy, temperature: 0, maximumResponseTokens: limit)
         return try await session.respond(to: Prompt(text), options: options).content
     }
 }

@@ -314,7 +314,8 @@ public struct AppleSentenceChooser: SentenceChooser {
         guard model.availability == .available else { return nil }
         let session = LanguageModelSession(model: model, instructions: Instructions(Self.instructions))
         let list = sentences.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
-        let options = GenerationOptions(samplingMode: .greedy, temperature: 0, maximumResponseTokens: 4)
+        // 舊名稱 sampling 在 Xcode 26 和 27 都能編譯；新名稱 samplingMode 只有 Xcode 27 認得。
+        let options = GenerationOptions(sampling: .greedy, temperature: 0, maximumResponseTokens: 4)
         let response = try await session.respond(to: Prompt(list), options: options)
         return Self.parseSelection(response.content, count: sentences.count)
     }

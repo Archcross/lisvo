@@ -315,7 +315,8 @@ public struct ApplePunctuationAdder: PunctuationAdder {
         let model = SystemLanguageModel(useCase: .general, guardrails: .permissiveContentTransformations)
         guard model.availability == .available else { return nil }
         let session = LanguageModelSession(model: model, instructions: Instructions(Self.instructions))
-        let options = GenerationOptions(samplingMode: .greedy, temperature: 0, maximumResponseTokens: text.count * 2 + 40)
+        // 舊名稱 sampling 在 Xcode 26 和 27 都能編譯；新名稱 samplingMode 只有 Xcode 27 認得。
+        let options = GenerationOptions(sampling: .greedy, temperature: 0, maximumResponseTokens: text.count * 2 + 40)
         let response = try await session.respond(to: Prompt(text), options: options)
         return response.content
     }
